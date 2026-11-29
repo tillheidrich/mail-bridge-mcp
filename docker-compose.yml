@@ -1,0 +1,15 @@
+services:
+  mail-bridge:
+    build: .
+    image: mail-bridge-mcp:latest
+    # Local only: put a reverse proxy with HTTPS in front (Caddy, Traefik, nginx).
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./data:/app/data
+    env_file: .env
+    environment:
+      - BASE_URL=${BASE_URL:?set BASE_URL in .env}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env (openssl rand -hex 32)}
+      - SESSION_SECRET=${SESSION_SECRET:?set SESSION_SECRET in .env (openssl rand -hex 32)}
+    restart: unless-stopped

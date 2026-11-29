@@ -1,0 +1,78 @@
+# Mail Bridge
+
+[English](README.md) · **Deutsch**
+
+Mail Bridge verbindet deine E-Mail-Postfächer und deinen Kalender mit Claude, ChatGPT und anderen KI-Agenten. Du hostest sie selbst. Die Agenten lesen, sortieren, schreiben Entwürfe und dürfen auf Wunsch auch senden. Du arbeitest parallel ganz normal in deinem Mailprogramm weiter.
+
+Technisch ist es ein Remote-[MCP](https://modelcontextprotocol.io/)-Server mit eigenem OAuth-2.1-Autorisierungsserver und einem Dashboard. Das Dashboard gibt es auf Deutsch und Englisch.
+
+## Was sie kann
+
+- **Mehrere Postfächer pro Verbindung.** Ein Agent sieht genau die Postfächer, die du beim Verbinden freigibst.
+- **Lesen, suchen, sortieren.** Mails und Anhänge lesen (PDF als Text), verschieben, markieren, in den Papierkorb legen. Endgültig gelöscht wird nichts.
+- **Entwürfe.** Antworten mit richtigem Betreff und Threading, Anhänge (hochgeladen oder aus einer anderen Mail), HTML-Mails und eine Signatur pro Postfach. Entwürfe sind normale Entwürfe und in jedem Mailprogramm sichtbar.
+- **Alias-Adressen.** Antworten gehen von der Adresse, an die die Mail kam, wenn diese Adresse beim Postfach als Alias eingetragen ist.
+- **Senden mit Grenze.** `send_draft` verschickt nur Nachrichten, die im Entwurfsordner liegen und als Entwurf markiert sind. Das Tageslimit stellst du im Dashboard ein (0 heißt unbegrenzt). Senden ist serverweit aus, bis du `ALLOW_SEND=true` setzt.
+- **Newsletter abbestellen.** Über den `List-Unsubscribe`-Kopf der Mail: Ein-Klick nach RFC 8058 oder eine Abmeldemail als Entwurf.
+- **Kalender.** Termine lesen und anlegen über CalDAV (getestet mit iCloud). Löschen geht nicht.
+- **Übersicht für den Morgen.** `triage_overview` zeigt ungelesene und unbeantwortete Mails über alle Postfächer.
+- **Dashboard.** Postfächer mit Verbindungstest vor dem Speichern, Vorlagen für gängige Anbieter, verbundene Agenten mit ihren Rechten, Trennen per Klick, Eingangsbuch aller Aktionen (ohne Mailinhalte).
+
+Warum es so gebaut ist, steht in [docs/PERSONAS.md](docs/PERSONAS.md).
+
+## Was auf dem Server liegt
+
+Die Zugangsdaten der Postfächer (AES-256-GCM verschlüsselt), OAuth-Clients, gehashte Token, Einstellungen und das Protokoll der letzten 90 Tage. **Keine Mails.** Inhalte werden bei jedem Aufruf live vom Mailanbieter geholt und nach der Antwort verworfen.
+
+## Schnellstart mit Docker Compose
+
+```bash
+git clone https://github.com/tillheidrich/mail-bridge-mcp.git
+cd mail-bridge-mcp
+cp .env.example .env
+# In .env eintragen: BASE_URL, ENCRYPTION_KEY, SESSION_SECRET, ADMIN_PASSWORD
+openssl rand -hex 32   # einmal für ENCRYPTION_KEY, einmal für SESSION_SECRET
+docker compose up -d
+```
+
+Die Brücke lauscht auf `127.0.0.1:3000`. Davor gehört ein Reverse Proxy mit HTTPS (Caddy, Traefik, nginx, Coolify). Claude und ChatGPT verbinden sich nur über HTTPS.
+
+**Wichtig:** Bewahre `ENCRYPTION_KEY` sicher auf, zum Beispiel in einem Passwortmanager. Geht der Schlüssel verloren, musst du alle Postfach-Passwörter neu eintragen.
+
+Danach meldest du dich unter `BASE_URL` als `admin` mit `ADMIN_PASSWORD` an, legst ein eigenes Passwort fest und entfernst `ADMIN_PASSWORD` wieder aus der `.env`. Mit `DEFAULT_LANG=de` startet das Dashboard auf Deutsch, wenn der Browser keine Sprache meldet. Oben rechts lässt sich jederzeit umschalten.
+
+Alle Variablen stehen in der [englischen README](README.md#configuration) und in `.env.example`.
+
+## Mit Claude und ChatGPT verbinden
+
+Die MCP-Adresse steht oben im Dashboard: `BASE_URL/mcp`.
+
+- **Claude:** Einstellungen → Connectors → Benutzerdefinierten Connector hinzufügen → Adresse eintragen.
+- **ChatGPT:** chatgpt.com/plugins → „Create MCP App“ → Adresse eintragen. Je nach Tarif muss dafür der Entwicklermodus an sein.
+
+Beim ersten Verbinden öffnet sich die Brücke im Browser. Dort wählst du die Postfächer und die Rechte für genau diese Verbindung:
+
+| Recht | Erlaubt |
+|---|---|
+| `mail:folders` | Ordner auflisten |
+| `mail:read` | Mails, Anhänge, Übersicht und Signatur lesen |
+| `mail:search` | Suchen |
+| `mail:modify` | Verschieben, markieren, in den Papierkorb legen, Ein-Klick-Abmeldung |
+| `mail:draft` | Entwürfe anlegen, Signatur speichern |
+| `mail:send` | Vorhandene Entwürfe senden (nur mit `ALLOW_SEND=true`) |
+| `cal:read` | Kalender lesen |
+| `cal:write` | Termine anlegen |
+
+Ein Agent bekommt nur die Werkzeuge angezeigt, für die er ein Recht hat. Vorschlag für Arbeitsregeln: [skills/mail-assistent.de.md](skills/mail-assistent.de.md).
+
+## Anbieter
+
+Vorlagen gibt es für IONOS, Strato, All-Inkl, Hetzner, mailbox.org, Posteo, GMX, WEB.DE, Telekom, Gmail (App-Passwort) und iCloud. Jeder andere Anbieter mit IMAP und SMTP funktioniert mit eigenen Servereinstellungen. Microsoft 365 und Outlook.com erlauben keine Anmeldung per Passwort mehr und werden derzeit nicht unterstützt.
+
+## Sicherheit
+
+Das Sicherheitsmodell, die Grenzen und wie du Lücken meldest, stehen in [SECURITY.md](SECURITY.md) (Englisch).
+
+## Herkunft und Lizenz
+
+Mail Bridge baut auf [imap-mcp-server](https://github.com/mkrasselt1/imap-mcp-server) von Michael Krasselt auf. MIT-Lizenz, siehe [LICENSE](LICENSE). Entwickelt von [Heidrich Digital](https://heidrich-digital.de).

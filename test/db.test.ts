@@ -1,0 +1,107 @@
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Each test run gets its own empty database (data/ below the working directory)
+before(() => {
+  process.chdir(mkdtempSync(join(tmpdir(), "mail-bridge-test-")));
+  process.env.ALLOW_PRIVATE_MAIL_HOSTS = "true";
+  process.env.NODE_ENV = "test";
+  process.env.ENCRYPTION_KEY = "a1".repeat(32);
+  process.env.SESSION_SECRET = "test-session-secret-0123456789abcdef";
+});
+
+async function load() {
+  const users = await import("../src/auth/users.js");
+  const accounts = await import("../src/imap/accounts.js");
+  const resolve = await import("../src/mcp/accountResolve.js");
+  const settings = await import("../src/settings.js");
+  const db = await import("../src/db/database.js");
+  const budget = await import("../src/mcp/sendBudget.js");
+  return { ...users, ...accounts, ...resolve, ...settings, ...db, ...budget };
+}
+
+function account(m: any, userId: string, label: string) {
+  return m.createAccount({ userId, label, imapHost: "imap.example.org", imapPort: 993, imapTls: true, username: `${label}@example.org`, password: "geheim-123", smtpHost: "smtp.example.org", smtpPort: 465, smtpTls: true });
+}
+
+test("IDOR: eine Verbindung erreicht nur freigegebene Postfächer des eigenen Nutzers", async () => {
+  const m = await load();
+  const alice = m.createUser("alice", "passwort-alice-123");
+  const bob = m.createUser("bob", "passwort-bob-12345");
+  const a1 = account(m, alice.id, "alice1");
+  const a2 = account(m, alice.id, "alice2");
+  const b1 = account(m, bob.id, "bob1");
+
+  const ctx = { userId: alice.id, accountId: "", accountIds: [a1.id], scopes: ["mail:read"], clientId: "c" };
+  assert.equal(m.resolveAccount(ctx).id, a1.id);
+  assert.throws(() => m.resolveAccount(ctx, a2.id), /Unknown account/);
+  assert.throws(() => m.resolveAccount(ctx, "bob1@example.org"), /Unknown account/);
+
+  // Even if a token listed a foreign account id, it is filtered out
+  const forged = { ...ctx, accountIds: [a1.id, b1.id] };
+  assert.deepEqual(m.allowedAccounts(forged).map((a: any) => a.id), [a1.id]);
+  assert.throws(() => m.resolveAccount(forged, b1.id), /Unknown account/);
+
+  // Several mailboxes without 'account' must not pick one silently
+  assert.throws(() => m.resolveAccount({ ...ctx, accountIds: [a1.id, a2.id] }), /Several accounts/);
+
+  // Bob cannot delete Alice's mailbox
+  assert.equal(m.deleteAccount(a1.id, bob.id), false);
+  assert.ok(m.getAccount(a1.id));
+});
+
+test("Postfach löschen entfernt Signatur, Aliasse und Absendername", async () => {
+  const m = await load();
+  const u = m.createUser("carla", "passwort-carla-123");
+  const a = account(m, u.id, "carla1");
+  m.setSignature(u.id, a.id, { text: "Gruß", html: null });
+  m.setAliases(u.id, a.id, ["Info@Example.org"]);
+  m.setFromName(u.id, a.id, "Carla <evil>\r\nBcc: x");
+  assert.deepEqual(m.getAliases(u.id, a.id), ["info@example.org"]);
+  assert.equal(m.getFromName(u.id, a.id), "Carla evilBcc: x");
+  assert.equal(m.deleteAccount(a.id, u.id), true);
+  assert.equal(m.getSignature(u.id, a.id), null);
+  assert.deepEqual(m.getAliases(u.id, a.id), []);
+  assert.equal(m.getFromName(u.id, a.id), null);
+});
+
+test("Sendelimit: Standard 100, 0 heißt unbegrenzt, Unsinn fällt auf 100 zurück", async () => {
+  const m = await load();
+  const u = m.createUser("dora", "passwort-dora-1234");
+  delete process.env.SEND_DAILY_LIMIT;
+  assert.equal(m.getSendDailyLimit(u.id), 100);
+  m.setSetting(u.id, "send_daily_limit", "0");
+  assert.equal(m.getSendDailyLimit(u.id), 0);
+  m.setSetting(u.id, "send_daily_limit", "-5");
+  assert.equal(m.getSendDailyLimit(u.id), 100);
+  m.setSetting(u.id, "send_daily_limit", "25");
+  assert.equal(m.getSendDailyLimit(u.id), 25);
+});
+
+test("Passwörter der Postfächer liegen verschlüsselt in der Datenbank", async () => {
+  const m = await load();
+  const u = m.createUser("emil", "passwort-emil-1234");
+  const a = account(m, u.id, "emil1");
+  const row = m.getDb().prepare("SELECT password_encrypted FROM imap_accounts WHERE id = ?").get(a.id) as any;
+  assert.ok(!String(row.password_encrypted).includes("geheim-123"));
+  assert.equal(m.getAccountPassword(m.getAccount(a.id)), "geheim-123");
+});
+
+test("Sendelimit: Plätze werden vor dem Senden reserviert", async () => {
+  const m = await load();
+  const u = m.createUser("frida", "passwort-frida-1234");
+  m.setSetting(u.id, "send_daily_limit", "2");
+  const a = m.reserveSend(u.id);
+  const b = m.reserveSend(u.id);
+  assert.throws(() => m.reserveSend(u.id), /Daily send limit/);
+  m.settleSend(b.id, false); // failed send frees its slot
+  const c = m.reserveSend(u.id);
+  m.settleSend(a.id, true);
+  m.settleSend(c.id, true);
+  assert.equal(m.sentLast24h(u.id), 2);
+  m.setSetting(u.id, "send_daily_limit", "0");
+  m.settleSend(m.reserveSend(u.id).id, true); // 0 = unlimited
+});
