@@ -60,8 +60,8 @@ test("htmlToText bleibt linear bei bösartigem HTML", () => {
   assert.equal(htmlToText("<p>Hallo</p><script>alert(1)</script><style>p{}</style>Welt"), "Hallo\nWelt");
 });
 
-test("mailto-Text bleibt kurz", () => {
-  assert.equal(parseMailto("mailto:a@x.de?body=" + "x".repeat(5000))?.body.length, 200);
+test("mailto-Text bleibt fest, auch bei langem Angebot", () => {
+  assert.equal(parseMailto("mailto:a@x.de?body=" + "x".repeat(5000))?.body, "unsubscribe");
 });
 
 test("Nur übliche Mail-Ports", () => {
@@ -69,4 +69,44 @@ test("Nur übliche Mail-Ports", () => {
   assert.ok(portAllowed("imap", 993) && portAllowed("imap", 143));
   assert.ok(portAllowed("smtp", 465) && portAllowed("smtp", 587));
   assert.ok(!portAllowed("imap", 6379) && !portAllowed("smtp", 22));
+});
+
+test("htmlToText: auch Tags und Leerzeichen-Folgen bleiben linear", () => {
+  for (const evil of ["<".repeat(2_000_000), "<p>" + " ".repeat(2_000_000) + "<p>x", "<a " + "x".repeat(2_000_000), " ".repeat(2_000_000) + "\n"]) {
+    const t0 = Date.now();
+    htmlToText(evil);
+    assert.ok(Date.now() - t0 < 1000, `zu langsam: ${JSON.stringify(evil.slice(0, 6))}`);
+  }
+  assert.equal(htmlToText("İİ<script>GEHEIM</script>sichtbar &amp;lt;"), "İİsichtbar &lt;");
+  assert.equal(htmlToText("<head><title>t</title>Rest ohne Ende"), "tRest ohne Ende");
+});
+
+test("mailto: Text ist immer fest, Betreff nur als Listenbefehl", () => {
+  assert.equal(parseMailto("mailto:a@x.de?body=Kauf%20jetzt")?.body, "unsubscribe");
+  assert.equal(parseMailto("mailto:a@x.de?subject=unsubscribe%20abc123")?.subject, "unsubscribe abc123");
+  assert.equal(parseMailto("mailto:a@x.de?subject=Hallo%2C%20hier%20ist%20mein%20Angebot!")?.subject, "unsubscribe");
+});
+
+test("Verschieben in den Entwurfsordner ist gesperrt, ohne MOVE wird nicht verschoben", async () => {
+  const { assertNotDrafts, assertCanMove } = await import("../src/mcp/folders.js");
+  const client: any = {
+    list: async () => [{ path: "INBOX", name: "INBOX" }, { path: "INBOX.Entwürfe", name: "Entwürfe", specialUse: "\\Drafts" }, { path: "Archiv", name: "Archiv" }],
+    capabilities: new Map([["IMAP4rev1", true]]),
+  };
+  for (const bad of ["INBOX.Entwürfe", "inbox.entwürfe", "Drafts", "Ordner/Entwurf", "INBOX.drafts"]) {
+    await assert.rejects(() => assertNotDrafts(client, bad), /Drafts/, bad);
+  }
+  await assertNotDrafts(client, "Archiv");
+  assert.throws(() => assertCanMove(client), /MOVE/);
+  client.capabilities.set("MOVE", true);
+  assertCanMove(client);
+});
+
+test("Sprache: Accept-Language mit Gewichtung", async () => {
+  const { fromAcceptLanguage } = await import("../src/web/i18n.js");
+  assert.equal(fromAcceptLanguage("de-DE,de;q=0.9,en;q=0.8"), "de");
+  assert.equal(fromAcceptLanguage("fr-FR,en;q=0.5,de;q=0.4"), "en");
+  assert.equal(fromAcceptLanguage("en;q=0.2,de;q=0.9"), "de");
+  assert.equal(fromAcceptLanguage("fr"), null);
+  assert.equal(fromAcceptLanguage(undefined), null);
 });

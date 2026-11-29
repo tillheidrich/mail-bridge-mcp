@@ -69,7 +69,7 @@ function loginAs(req: Request, userId: string, done: (err?: any) => void) {
 
 function safeReturnTo(returnTo: string | undefined): string {
   // Only same-site relative paths (no //host, no /\host)
-  return returnTo && /^\/(?![\/\\])/.test(returnTo) ? returnTo : "/dashboard";
+  return returnTo && /^\/(?![\/\\])/.test(returnTo) && !/[\x00-\x1f]/.test(returnTo) ? returnTo : "/dashboard";
 }
 
 function str(v: unknown, max: number): string {

@@ -44,9 +44,11 @@ export function parseMailto(raw: string): MailtoTarget | null {
   // Exactly one recipient: an unsubscribe mail never goes to a list of addresses
   if (!ADDR.test(to)) return null;
   const q = new URLSearchParams(m[2] || "");
-  const subject = (q.get("subject") || "unsubscribe").replace(/[\r\n]+/g, " ").slice(0, 200);
-  // Short body only: the newsletter sender chooses recipient and text, so this must not become a relay
-  const body = (q.get("body") || "unsubscribe").slice(0, 200);
+  // The newsletter sender chooses recipient and text, so neither may carry free text in the user's name:
+  // the subject only if it looks like an unsubscribe command or list token, the body is always fixed.
+  const wanted = (q.get("subject") || "").replace(/[\r\n]+/g, " ").trim();
+  const subject = /^[\w\s.:#=+@-]{1,100}$/.test(wanted) ? wanted : "unsubscribe";
+  const body = "unsubscribe";
   return { to, subject, body };
 }
 

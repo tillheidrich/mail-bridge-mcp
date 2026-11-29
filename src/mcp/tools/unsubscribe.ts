@@ -74,7 +74,8 @@ export async function unsubscribe(ctx: TokenContext, args: { folder?: string; ui
       note: "The sender only offers a web page. The server does not open it; give the link to the user." };
   }
 
-  if (args.moveTo && outcome.done !== undefined) {
+  // Move only when the unsubscribe went through (one-click) or an unsubscribe mail was prepared
+  if (args.moveTo && (outcome.done === true || outcome.method === "mailto")) {
     checkPermission(ctx.scopes, "mail:modify");
     await assertNotDrafts(client, args.moveTo);
     assertCanMove(client);

@@ -72,6 +72,7 @@ router.get("/oauth/authorize", (req, res) => {
     accounts,
     csrf: csrfField(req),
     lang: langOf(req),
+    path: req.originalUrl, // the DE/EN switch returns to this consent page, not to /
     query: {
       client_id: q.client_id,
       redirect_uri: q.redirect_uri,
@@ -143,6 +144,7 @@ function renderConsentPage(opts: {
   csrf: string;
   query: Record<string, string>;
   lang: Lang;
+  path: string;
 }): string {
   const t = tr(opts.lang);
   const scopeCheckboxes = opts.requestedScopes
@@ -188,7 +190,7 @@ function renderConsentPage(opts: {
         </div>
       </form>
     </div>
-  `, undefined, "", { narrow: true, lang: opts.lang });
+  `, undefined, "", { narrow: true, lang: opts.lang, path: opts.path });
 }
 
 export default router;

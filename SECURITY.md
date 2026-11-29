@@ -28,12 +28,12 @@ In the SQLite database in the volume `/app/data`:
 
 ## Limits on what agents can do
 
-- **Sending** is off server-wide until `ALLOW_SEND=true`. Then the connection also needs the `mail:send` permission. Only messages in the Drafts folder that carry the `\Draft` flag are sent, with at most 50 recipients. Agents cannot move mail into the Drafts folder.
+- **Sending** is off server-wide until `ALLOW_SEND=true`. Then the connection also needs the `mail:send` permission. Only messages in the Drafts folder that carry the `\Draft` flag are sent, with at most 50 recipients. Agents cannot move mail into the Drafts folder. Each draft is sent at most once: its `\Draft` flag is removed before sending (and restored if sending fails), and parallel calls for the same draft are refused. Note: with `mail:send`, an agent can also send drafts the user started in their own mail app.
 - **Sender:** only the login address of the mailbox or an alias listed for it in the dashboard, both for drafts and for sending. Headers of incoming mail only choose between these addresses.
 - **Daily limit:** a slot is reserved in one database transaction before any network call, so parallel calls cannot overrun it.
 - **Deleting** means moving to Trash. The bridge never sets `\Deleted`, never expunges and only moves mail on servers that support IMAP MOVE. After sending, the draft is moved to Trash.
 - **Calendar:** events are never deleted.
-- **Sizes and time:** attachments, mail size, response length and timeouts are limited. HTML is converted to text in linear time.
+- **Sizes and time:** attachments, mail size, response length and timeouts are limited. HTML is converted to text in linear time (single forward scans, no backtracking regexes).
 
 ## Network (SSRF)
 
@@ -41,7 +41,7 @@ In the SQLite database in the volume `/app/data`:
 - Mail server ports are limited to 993/143 (IMAP) and 465/587/25 (SMTP) unless `ALLOW_CUSTOM_MAIL_PORTS=true`.
 - Logins never go over a plain connection: without implicit TLS, STARTTLS is required.
 - The bridge never fetches a URL that an agent passes in. Attachments come as base64 or from a mail in the same mailbox.
-- **Unsubscribe (RFC 8058):** the URL comes from the `List-Unsubscribe` header of a mail in the mailbox, so the newsletter sender chooses the target. The request is kept narrow: https on port 443 with a host name (no IP literals), no credentials in the URL, the DNS answer is checked and pinned for the connection, no redirects, a fixed body `List-Unsubscribe=One-Click`, a 15 second deadline, and the response is not read. What remains: the sender learns the bridge's IP and can trigger one POST to a public address of their choice. This only happens when an agent with `mail:modify` calls the tool. A `mailto:` unsubscribe only creates a draft with a short text; sending it is a separate `send_draft` call under the same limits.
+- **Unsubscribe (RFC 8058):** the URL comes from the `List-Unsubscribe` header of a mail in the mailbox, so the newsletter sender chooses the target. The request is kept narrow: https on port 443 with a host name (no IP literals), no credentials in the URL, the DNS answer is checked and pinned for the connection, no redirects, a fixed body `List-Unsubscribe=One-Click`, a 15 second deadline, and the response is not read. What remains: the sender learns the bridge's IP and can trigger one POST to a public address of their choice. This only happens when an agent with `mail:modify` calls the tool. A `mailto:` unsubscribe only creates a draft with the fixed text “unsubscribe” (the subject only if it looks like a list command); sending it is a separate `send_draft` call under the same limits.
 
 ## Prompt injection
 
@@ -56,7 +56,7 @@ A mail can contain text meant to steer an agent. This cannot be prevented reliab
 ## Operation
 
 - Run the bridge behind HTTPS only. The example compose file binds to `127.0.0.1`.
-- Create `ENCRYPTION_KEY` and `SESSION_SECRET` with `openssl rand -hex 32` and keep them apart from database backups. A key of 64 zeros is refused in production.
+- Create `ENCRYPTION_KEY` and `SESSION_SECRET` with `openssl rand -hex 32` and keep them apart from database backups. A key of 64 zeros is refused in production (only `ALLOW_ZERO_ENCRYPTION_KEY=true` allows it, to migrate an old unencrypted instance).
 - Remove `ADMIN_PASSWORD` from the environment after the first login.
 - If only you use the dashboard, you can put it behind an extra gate (e.g. Cloudflare Access or proxy basic auth). `/mcp`, `/oauth/*`, `/.well-known/*` and `/register` must stay reachable for Claude and ChatGPT.
 - Set `TRUST_PROXY` to the real number of proxies, otherwise the login rate limit sees the proxy's IP.

@@ -195,7 +195,7 @@ export function layout(title: string, body: string, username?: string, csrfField
   const narrow = opts.narrow ?? !username;
   const lang: Lang = opts.lang ?? "de";
   const t = tr(lang);
-  const back = encodeURIComponent(opts.path && /^\/(?![\/\\])/.test(opts.path) ? opts.path : "/");
+  const back = encodeURIComponent(opts.path && /^\/(?![\/\\])/.test(opts.path) && !/[\x00-\x1f]/.test(opts.path) ? opts.path : "/");
   const other: Lang = lang === "de" ? "en" : "de";
   const switcher = `<a class="lang" href="/lang/${other}?back=${back}" hreflang="${other}" lang="${other}" title="${other === "en" ? "English" : "Deutsch"}">${other.toUpperCase()}</a>`;
   return `<!DOCTYPE html>

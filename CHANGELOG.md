@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.1 (2026-11-29)
+
+Fixes from a second independent code and security review.
+
+- HTML → text is now linear in every step: two remaining regexes (tag removal, trailing spaces) took quadratic time and a hostile HTML mail or attachment could block the server
+- `send_draft` sends each draft at most once: the `\Draft` flag is taken away before sending (restored on failure) and parallel calls for the same draft are refused
+- `unsubscribe`: mailto text is fixed, the subject is only kept if it looks like a list command; `moveTo` only after a successful unsubscribe
+- Mailboxes whose login is not an email address (e.g. All-Inkl `m0…`) use their first alias as sender
+- DE/EN switch on the consent page returns to the consent page
+- Tests for the Drafts lock, IMAP MOVE check, language detection and linear HTML parsing
+
 ## 2.0.0 (2026-11-29)
 
 First public release of Mail Bridge, built on imap-mcp-server 1.3.0.

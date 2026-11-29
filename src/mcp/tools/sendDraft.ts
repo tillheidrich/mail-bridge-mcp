@@ -13,6 +13,9 @@ import { reserveSend, settleSend } from "../sendBudget.js";
 import { findSpecialFolder } from "../folders.js";
 import type { TokenContext } from "../../types.js";
 
+/** Drafts being sent right now (account:uid). A second parallel call for the same draft is refused. */
+const inFlight = new Set<string>();
+
 function addrs(a: AddressObject | AddressObject[] | undefined): string[] {
   if (!a) return [];
   const arr = Array.isArray(a) ? a : [a];
@@ -35,8 +38,20 @@ export async function sendDraft(ctx: TokenContext, args: { uid: number }) {
   if (!account) throw new Error("Account not found");
   if (!account.smtp_host) throw new Error("SMTP not configured for this account");
 
-  const slot = reserveSend(ctx.userId); // synchronous: parallel calls cannot overrun the limit
+  const key = `${ctx.accountId}:${args.uid}`;
+  if (inFlight.has(key)) throw new Error(`Draft ${args.uid} is already being sent`);
+  inFlight.add(key);
+  let slot: { id: number; used: number; limit: number };
+  try {
+    slot = reserveSend(ctx.userId); // synchronous: parallel calls cannot overrun the limit
+  } catch (e) {
+    inFlight.delete(key);
+    throw e;
+  }
   let sent = false;
+  let claimed = false;
+  let claimFolder = "";
+  let claimClient: any = null;
   try {
     const client = await getImapClient(ctx.accountId);
     const drafts = await findSpecialFolder(client, "drafts");
@@ -88,6 +103,14 @@ export async function sendDraft(ctx: TokenContext, args: { uid: number }) {
       date: new Date(),
     };
 
+    // Claim the draft: take away its \Draft flag before sending, so a retry or a second call cannot
+    // send it again. If sending fails, the flag is put back (see finally).
+    {
+      const lc = await client.getMailboxLock(drafts);
+      try { await client.messageFlagsRemove(String(args.uid), ["\\Draft"], { uid: true }); } finally { lc.release(); }
+      claimed = true; claimFolder = drafts; claimClient = client;
+    }
+
     // Connect to the checked address; the host name is used for SNI and the certificate check
     const smtpIp = await resolvePublic(account.smtp_host);
     const implicitTls = account.smtp_port === 465;
@@ -134,13 +157,6 @@ export async function sendDraft(ctx: TokenContext, args: { uid: number }) {
     } catch (e: any) {
       console.warn(`Sent, but could not move draft ${args.uid} to Trash: ${e?.message}`);
     }
-    if (!draftMovedTo) {
-      // Left in Drafts: take away the \Draft flag so it cannot be sent a second time by accident
-      try {
-        const l3 = await client.getMailboxLock(drafts);
-        try { await client.messageFlagsRemove(String(args.uid), ["\\Draft"], { uid: true }); } finally { l3.release(); }
-      } catch { /* best effort */ }
-    }
 
     return {
       success: true, sent: true, messageId: info.messageId, accepted: info.accepted, rejected: info.rejected,
@@ -150,5 +166,15 @@ export async function sendDraft(ctx: TokenContext, args: { uid: number }) {
     };
   } finally {
     settleSend(slot.id, sent);
+    if (claimed && !sent) {
+      // Not sent: the message becomes a normal draft again
+      try {
+        const lr = await claimClient.getMailboxLock(claimFolder);
+        try { await claimClient.messageFlagsAdd(String(args.uid), ["\\Draft"], { uid: true }); } finally { lr.release(); }
+      } catch (e: any) {
+        console.warn(`Could not restore the \\Draft flag of ${args.uid}: ${e?.message}`);
+      }
+    }
+    inFlight.delete(key);
   }
 }

@@ -11,7 +11,7 @@ const sessionSecret = process.env.SESSION_SECRET;
 if (isProduction && !encryptionKey) {
   fatal(
     "ENCRYPTION_KEY must be set in production (64 hex chars, `openssl rand -hex 32`). " +
-    "If this instance previously ran WITHOUT a key, set ENCRYPTION_KEY to 64 zeros to keep access to the stored passwords."
+    "If this instance previously ran WITHOUT a key: set ENCRYPTION_KEY to 64 zeros together with ALLOW_ZERO_ENCRYPTION_KEY=true, then re-enter the mailbox passwords with a real key."
   );
 }
 if (encryptionKey !== undefined && !/^[0-9a-fA-F]{64}$/.test(encryptionKey)) {

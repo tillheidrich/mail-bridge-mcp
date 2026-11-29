@@ -55,40 +55,68 @@ export async function parseMessage(source: Buffer | undefined, maxChars: number)
 const HTML_TEXT_MAX = 2_000_000;
 
 /**
- * Remove <script>, <style> and <head> blocks in linear time. A regex with a lazy match and a
- * back-reference takes quadratic time on many opening tags without a closing tag, and one hostile
- * HTML mail would block the whole server while an agent reads it.
+ * HTML → text without regular expressions that can backtrack. Every step is a single forward scan,
+ * so the time grows linearly with the input. (Regexes like /<[^>]+>/g or /[ \t]+\n/g take quadratic
+ * time on input such as "<<<<…" or long runs of spaces, and one hostile HTML mail would block the
+ * whole server while an agent reads it.)
  */
+const NEWLINE_TAGS = new Set(["br", "/p", "/div", "/tr", "/li", "/h1", "/h2", "/h3", "/h4", "/h5", "/h6"]);
+
+/** Remove <script>, <style> and <head> blocks. An unclosed block keeps its text (only the tag goes). */
 function stripBlocks(html: string): string {
-  const lower = html.toLowerCase();
-  const open = /<(script|style|head)\b/g;
+  const open = /<(script|style|head)\b/gi;
+  const unclosed = new Set<string>(); // a close tag that was not found once will not be found later either
   let out = "";
   let i = 0;
   let m: RegExpExecArray | null;
-  while ((m = open.exec(lower))) {
+  while ((m = open.exec(html))) {
+    const tag = m[1].toLowerCase();
+    if (unclosed.has(tag)) continue;
+    const close = new RegExp(`</${tag}\\b`, "gi");
+    close.lastIndex = open.lastIndex;
+    const c = close.exec(html);
+    if (!c) { unclosed.add(tag); continue; }
     out += html.slice(i, m.index);
-    const close = lower.indexOf("</" + m[1], open.lastIndex);
-    if (close < 0) { i = html.length; break; }
-    const gt = lower.indexOf(">", close);
+    const gt = html.indexOf(">", close.lastIndex);
     i = gt < 0 ? html.length : gt + 1;
     open.lastIndex = i;
   }
   return out + html.slice(i);
 }
 
+/** Drop all tags in one pass; <br> and the end of block elements become line breaks. */
+function stripTags(html: string): string {
+  let out = "";
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) { out += html.slice(i); break; }
+    out += html.slice(i, lt);
+    const gt = html.indexOf(">", lt + 1);
+    if (gt < 0) { out += html.slice(lt); break; } // no closing ">" anywhere: the rest is text
+    const name = /^\/?[a-z0-9]+/i.exec(html.slice(lt + 1, Math.min(gt, lt + 12)))?.[0].toLowerCase() ?? "";
+    if (NEWLINE_TAGS.has(name)) out += "\n";
+    i = gt + 1;
+  }
+  return out;
+}
+
 /** Very small HTML → text fallback (mailparser only derives text when a text/plain part exists). */
 export function htmlToText(html: string): string {
-  return stripBlocks(html.slice(0, HTML_TEXT_MAX))
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+  const text = stripTags(stripBlocks(html.slice(0, HTML_TEXT_MAX)))
     .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .replace(/&amp;/gi, "&");
+  // Trim trailing spaces per line and collapse empty lines, line by line (no backtracking)
+  const lines: string[] = [];
+  let empty = 0;
+  for (const line of text.split("\n")) {
+    const l = line.trimEnd();
+    if (l === "") { if (++empty > 1) continue; } else empty = 0;
+    lines.push(l);
+  }
+  return lines.join("\n").trim();
 }

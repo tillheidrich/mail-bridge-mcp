@@ -154,16 +154,19 @@ export async function createDraft(ctx: TokenContext, args: {
   // the incoming mail (Delivered-To, To, Cc) only pick WHICH of these allowed addresses is used, so a
   // crafted mail cannot make a draft go out from a foreign address.
   const configured = getAliases(ctx.userId, ctx.accountId);
-  const allowed = new Set([own, ...configured]);
-  let from = own;
+  // Some providers use a login name that is not an address (All-Inkl "m0…"): then the first alias is the address
+  const ownAddress = ADDR.test(own) ? own : configured[0];
+  if (!ownAddress) throw new Error("The login of this mailbox is not an email address. Add the mailbox's address as alias in the dashboard.");
+  const allowed = new Set([ownAddress, ...configured]);
+  let from = ownAddress;
   if (args.from) {
     const wanted = args.from.trim().toLowerCase();
     if (!allowed.has(wanted)) {
-      throw new Error(`'from' must be ${own} or an alias listed for this mailbox in the dashboard (see list_accounts)`);
+      throw new Error(`'from' must be ${ownAddress} or an alias listed for this mailbox in the dashboard (see list_accounts)`);
     }
     from = wanted;
   } else if (args.replyTo) {
-    from = [...deliveredTo, ...originalRecipients].find((a) => allowed.has(a)) ?? own;
+    from = [...deliveredTo, ...originalRecipients].find((a) => allowed.has(a)) ?? ownAddress;
   }
 
   const files = await collectAttachments(client, args);
