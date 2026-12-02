@@ -110,3 +110,17 @@ test("Sprache: Accept-Language mit Gewichtung", async () => {
   assert.equal(fromAcceptLanguage("fr"), null);
   assert.equal(fromAcceptLanguage(undefined), null);
 });
+
+test("Signatur aus gesendeten Mails erkennen", async () => {
+  const { guessSignature } = await import("../src/imap/signatureGuess.js");
+  const sig = "Till Heidrich\nHeidrich Digital\nRotdornweg 1, 21255 Tostedt\nheidrich-digital.de";
+  const mails = [
+    `Hallo Marcel,\n\nanbei das Angebot.\n\nViele Grüße\n${sig}\n\nAm 01.12.2026 schrieb Marcel:\n> Hallo Till`,
+    `Moin,\n\npasst, bis Freitag.\n\nBeste Grüße\n${sig}`,
+    `Hallo Frau Schmidt,\n\ndanke!\n\nViele Grüße\n${sig}\n`,
+    `kurz: ja.`,
+  ];
+  assert.equal(guessSignature(mails), sig);
+  assert.equal(guessSignature(["nur eine Mail\nGruß"]), null);
+  assert.equal(guessSignature(["a\nb", "c\nd", "e\nf"]), null);
+});

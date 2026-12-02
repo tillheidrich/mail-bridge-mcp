@@ -3,7 +3,8 @@ import type { Request, Response, NextFunction } from "express";
 import { assertPublicHost } from "../imap/hostCheck.js";
 import { createCalendarAccount, getCalendarAccountsByUser, deleteCalendarAccount } from "../cal/accounts.js";
 import { listCalendars, checkCalUrl } from "../cal/caldav.js";
-import { getSendDailyLimit, setSetting, getAliases, setAliases, getFromName, setFromName } from "../settings.js";
+import { getSendDailyLimit, setSetting, getAliases, setAliases, getFromName, setFromName, getSignature, setSignature } from "../settings.js";
+import { suggestSignatureFromSent } from "../imap/signatureFromSent.js";
 import { PROVIDERS, findProvider, type ProviderPreset } from "../imap/providers.js";
 import { testConnection } from "../imap/testConnection.js";
 import { verifyUser, getUserById, createUser, changePassword } from "../auth/users.js";
@@ -275,6 +276,7 @@ router.get("/dashboard", requireLogin, (req, res) => {
       <td class="actions">
         <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/test">${csrf}<button class="btn-quiet btn-sm">${t("Testen", "Test")}</button></form>
         <a class="btn btn-quiet btn-sm" href="/accounts/${encodeURIComponent(a.id)}/edit">${t("Bearbeiten", "Edit")}</a>
+        <a class="btn btn-quiet btn-sm" href="/accounts/${encodeURIComponent(a.id)}/signature">${t("Signatur", "Signature")}</a>
         <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/delete">${csrf}<button class="btn-danger btn-sm" aria-label="${escapeHtml(a.label)} ${t("entfernen", "remove")}">${t("Entfernen", "Remove")}</button></form>
       </td>
     </tr>`;
@@ -465,8 +467,9 @@ function accountForm(req: Request, opts: { action: string; title: string; intro:
           <div class="row">
             <div><label for="smtp_host">Server</label><input id="smtp_host" type="text" name="smtp_host" maxlength="253" value="${v(a?.smtp_host)}" placeholder="${t("smtp.beispiel.de", "smtp.example.com")}"></div>
             <div><label for="smtp_port">Port</label><input id="smtp_port" type="number" name="smtp_port" min="1" max="65535" value="${v(a?.smtp_port ?? 587)}"></div>
-            <div><label for="smtp_tls">${t("Verschlüsselung", "Encryption")}</label><select id="smtp_tls" name="smtp_tls">${tls(a ? a.smtp_tls === 1 : true)}</select></div>
+            <div><label>${t("Verschlüsselung", "Encryption")}</label><p class="hint" style="margin-top:var(--s2)">${t("Automatisch: 587 = STARTTLS, 465 = SSL/TLS", "Automatic: 587 = STARTTLS, 465 = SSL/TLS")}</p><input type="hidden" name="smtp_tls" value="1"></div>
           </div>
+          <p class="hint">${t("Port 587 nehmen. Viele Server-Hoster, auch Hetzner, sperren ausgehend Port 465.", "Use port 587. Many server hosts, Hetzner among them, block outgoing port 465.")}</p>
         </fieldset>
 
         <fieldset>
@@ -519,6 +522,9 @@ async function readAccountForm(req: Request, requirePassword: boolean) {
   if (!portAllowed("imap", imapPort)) return { error: t(`IMAP-Port ${imapPort} ist nicht erlaubt (erlaubt: ${IMAP_PORTS.join(", ")}).`, `IMAP port ${imapPort} is not allowed (allowed: ${IMAP_PORTS.join(", ")}).`) };
   if (smtpHost && !portAllowed("smtp", smtpPort ?? 465)) return { error: t(`SMTP-Port ${smtpPort} ist nicht erlaubt (erlaubt: ${SMTP_PORTS.join(", ")}).`, `SMTP port ${smtpPort} is not allowed (allowed: ${SMTP_PORTS.join(", ")}).`) };
   if (bad.length) return { error: `${t("Keine gültige Mailadresse", "Not a valid email address")}: ${bad.slice(0, 3).join(", ")}` };
+  if (!ADDR_RE.test(username) && aliases.length === 0) {
+    return { error: t("Der Benutzername ist keine Mailadresse (z. B. „m0…“ bei All-Inkl). Bitte unter „Alias-Adressen“ die Mailadresse des Postfachs eintragen, sonst haben Entwürfe keinen gültigen Absender.", "The username is not an email address (e.g. “m0…” at All-Inkl). Please add the mailbox's address under “Alias addresses”, otherwise drafts have no valid sender.") };
+  }
   try {
     await assertPublicHost(imapHost);
     if (smtpHost) await assertPublicHost(smtpHost);
@@ -643,6 +649,89 @@ router.post("/accounts/:id/delete", requireLogin, verifyCsrf, (req, res, next) =
       void closeConnection(String(req.params.id)).catch(() => {});
     }
     res.redirect("/dashboard");
+  } catch (e) {
+    next(e);
+  }
+});
+
+// -- Signatur pro Postfach / signature per mailbox --
+function signaturePage(req: Request, a: ImapAccount, text: string, html: string, msg?: { kind: "error" | "success"; text: string }) {
+  const { t } = i18n(req);
+  const user = getUserById(req.session.userId!)!;
+  const csrf = csrfField(req);
+  return page(req, t("Signatur", "Signature"), `
+    <div class="page-head">
+      <h1>${t("Signatur für", "Signature for")} ${escapeHtml(a.label)}</h1>
+      <p>${t("Agenten hängen sie an jeden Entwurf aus diesem Postfach an. Du kannst sie hier schreiben, aus deinen gesendeten Mails vorschlagen lassen oder einen Agenten bitten, sie zu hinterlegen.", "Agents append it to every draft from this mailbox. Write it here, let it be suggested from your sent mails, or ask an agent to store it.")}</p>
+    </div>
+    <div class="card">
+      ${msg ? notice(msg.kind, msg.text) : ""}
+      <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/signature/suggest" class="btn-row" style="margin-bottom:var(--s5)">
+        ${csrf}
+        <button type="submit" class="btn-quiet">${t("Vorschlag aus Gesendet", "Suggest from Sent")}</button>
+        <span class="hint">${t("Liest die letzten 12 gesendeten Mails und übernimmt, was sich am Ende wiederholt. Gespeichert wird erst mit „Speichern“.", "Reads the last 12 sent mails and takes what repeats at the end. Nothing is saved until you press “Save”.")}</span>
+      </form>
+      <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/signature">
+        ${csrf}
+        <label for="sig_text">${t("Signatur als Text", "Signature as text")}</label>
+        <textarea id="sig_text" name="text" rows="8" maxlength="5000" placeholder="Till Heidrich&#10;Heidrich Digital&#10;…">${escapeHtml(text)}</textarea>
+        <p class="hint">${t("Leer lassen und speichern entfernt die Signatur.", "Saving it empty removes the signature.")}</p>
+        <details${html ? " open" : ""}>
+          <summary>${t("HTML-Version (optional)", "HTML version (optional)")}</summary>
+          <textarea name="html" rows="8" maxlength="20000" class="mono">${escapeHtml(html)}</textarea>
+          <p class="hint">${t("Für HTML-Mails. Keine externen Bilder oder Tracking-Pixel. Wird hier nur als Code angezeigt.", "For HTML mails. No remote images or tracking pixels. Shown here as code only.")}</p>
+        </details>
+        <div class="btn-row">
+          <button type="submit">${t("Speichern", "Save")}</button>
+          <a class="btn btn-quiet" href="/dashboard">${t("Abbrechen", "Cancel")}</a>
+        </div>
+      </form>
+    </div>
+  `, user.username, csrf, { narrow: true });
+}
+
+function ownAccount(req: Request): ImapAccount | null {
+  const a = getAccount(String(req.params.id));
+  return a && a.user_id === req.session.userId ? a : null;
+}
+
+router.get("/accounts/:id/signature", requireLogin, (req, res) => {
+  const a = ownAccount(req);
+  if (!a) return res.redirect("/dashboard");
+  const sig = getSignature(req.session.userId!, a.id);
+  res.send(signaturePage(req, a, sig?.text ?? "", sig?.html ?? ""));
+});
+
+router.post("/accounts/:id/signature", requireLogin, verifyCsrf, (req, res) => {
+  const { t } = i18n(req);
+  const a = ownAccount(req);
+  if (!a) return res.redirect("/dashboard");
+  const text = str(req.body.text, 5000).replace(/^\s*--\s*\n/, "").trim();
+  const html = str(req.body.html, 20000);
+  if (!text) {
+    setSetting(req.session.userId!, `signature:${a.id}`, "");
+    return res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(t(`Signatur von ${a.label} entfernt.`, `Signature of ${a.label} removed.`))}`);
+  }
+  setSignature(req.session.userId!, a.id, { text, html: html || null });
+  res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(t(`Signatur von ${a.label} gespeichert.`, `Signature of ${a.label} saved.`))}`);
+});
+
+router.post("/accounts/:id/signature/suggest", requireLogin, loginLimiterIp, verifyCsrf, async (req, res, next) => {
+  try {
+    const { t } = i18n(req);
+    const a = ownAccount(req);
+    if (!a) return res.redirect("/dashboard");
+    const current = getSignature(req.session.userId!, a.id);
+    let r: { signature: string | null; looked: number };
+    try {
+      r = await suggestSignatureFromSent(a.id);
+    } catch (e: any) {
+      return res.send(signaturePage(req, a, current?.text ?? "", current?.html ?? "", { kind: "error", text: t("Gesendete Mails konnten nicht gelesen werden: ", "Could not read sent mails: ") + (e?.message || "") }));
+    }
+    if (!r.signature) {
+      return res.send(signaturePage(req, a, current?.text ?? "", current?.html ?? "", { kind: "error", text: t(`In ${r.looked} gesendeten Mails wiederholt sich am Ende nichts. Schreib die Signatur selbst oder bitte einen Agenten darum.`, `Nothing repeats at the end of ${r.looked} sent mails. Write the signature yourself or ask an agent.`) }));
+    }
+    res.send(signaturePage(req, a, r.signature, current?.html ?? "", { kind: "success", text: t(`Vorschlag aus ${r.looked} gesendeten Mails. Prüfen, anpassen, speichern.`, `Suggestion from ${r.looked} sent mails. Check, adjust, save.`) }));
   } catch (e) {
     next(e);
   }

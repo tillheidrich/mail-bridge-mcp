@@ -10,6 +10,7 @@ Technisch ist es ein Remote-[MCP](https://modelcontextprotocol.io/)-Server mit e
 
 - **Mehrere Postfächer pro Verbindung.** Ein Agent sieht genau die Postfächer, die du beim Verbinden freigibst.
 - **Lesen, suchen, sortieren.** Mails und Anhänge lesen (PDF als Text), verschieben, markieren, in den Papierkorb legen. Endgültig gelöscht wird nichts.
+- **Signatur pro Postfach.** Im Dashboard schreiben, aus gesendeten Mails vorschlagen lassen oder einen Agenten bitten, sie zu hinterlegen.
 - **Entwürfe.** Antworten mit richtigem Betreff und Threading, Anhänge (hochgeladen oder aus einer anderen Mail), HTML-Mails und eine Signatur pro Postfach. Entwürfe sind normale Entwürfe und in jedem Mailprogramm sichtbar.
 - **Alias-Adressen.** Antworten gehen von der Adresse, an die die Mail kam, wenn diese Adresse beim Postfach als Alias eingetragen ist.
 - **Senden mit Grenze.** `send_draft` verschickt nur Nachrichten, die im Entwurfsordner liegen und als Entwurf markiert sind. Das Tageslimit stellst du im Dashboard ein (0 heißt unbegrenzt). Senden ist serverweit aus, bis du `ALLOW_SEND=true` setzt.

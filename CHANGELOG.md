@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0 (2026-12-02)
+
+- Signature per mailbox in the dashboard: view, edit (text and optional HTML) and “Suggest from Sent”, which finds the block that repeats at the end of the last 12 sent mails, without AI
+- Mailboxes whose login is not an email address (e.g. All-Inkl “m0…”) need their address as alias; the form says so instead of failing later
+- The SMTP encryption field is replaced by a hint: the port decides (587 = STARTTLS, 465 = SSL/TLS)
+- Tool descriptions: when the user says “send it”, agents create the draft and send it right away
+
 ## 2.1.0 (2026-12-02)
 
 - Change the mailboxes of a connection in the dashboard (“Mailboxes” next to each connected agent), without reconnecting
