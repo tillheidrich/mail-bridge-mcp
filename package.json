@@ -1,6 +1,6 @@
 {
   "name": "mail-bridge-mcp",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "Mail Bridge: connect IMAP/SMTP mailboxes and CalDAV calendars safely to Claude, ChatGPT and other AI agents. Self-hosted remote MCP server with OAuth 2.1 and a dashboard (English/German).",
   "type": "module",
   "main": "dist/index.js",

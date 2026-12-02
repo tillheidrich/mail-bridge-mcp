@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.1 (2026-12-02)
+
+- The MCP endpoint is now stateless: every request carries its own token and gets its own server instance. A restart or update of the bridge no longer ends agent connections with "session expired"; an old `Mcp-Session-Id` header is ignored
+- `GET /mcp` and `DELETE /mcp` answer 405, since there are no sessions or server-sent streams any more
+
 ## 2.3.0 (2026-12-02)
 
 - Several named signatures per mailbox (e.g. “Business” and “Private”), one of them the default

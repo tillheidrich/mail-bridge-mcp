@@ -2,7 +2,6 @@ import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import session from "express-session";
-import { randomUUID } from "crypto";
 
 import { config } from "./config.js";
 import { getDb, cleanupDb, closeDb } from "./db/database.js";
@@ -18,10 +17,8 @@ import { bearerAuth } from "./oauth/middleware.js";
 import webRouter from "./web/routes.js";
 import { rateLimit } from "./web/rateLimit.js";
 import { createMcpServer } from "./mcp/server.js";
-import { mcpSessions, closeSession, sameOwner, startSessionSweeper, MAX_SESSIONS } from "./mcp/context.js";
 import { closeAllConnections } from "./imap/client.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 
 import "./types.js";
 
@@ -111,90 +108,34 @@ const mcpLimiter = rateLimit({
   key: (req) => req.tokenContext?.userId || req.ip || "unknown",
 });
 
-/** Look up an existing session; reject if it belongs to someone else. */
-function findSession(req: Request, res: Response) {
-  const sid = req.headers["mcp-session-id"];
-  if (typeof sid !== "string") return { sid: undefined, session: undefined };
-  const s = mcpSessions.get(sid);
-  if (!s) {
-    // Spec: unknown/expired session → 404, client starts a new session
-    res.status(404).json({ jsonrpc: "2.0", error: { code: -32001, message: "Session not found" }, id: null });
-    return { sid, session: null };
-  }
-  if (!sameOwner(s.ctx, req.tokenContext!)) {
-    res.status(404).json({ jsonrpc: "2.0", error: { code: -32001, message: "Session not found" }, id: null });
-    return { sid, session: null };
-  }
-  s.ctx = req.tokenContext!; // e.g. updated scopes after re-authorization
-  s.lastSeen = Date.now();
-  return { sid, session: s };
-}
-
 const asyncHandler = (fn: (req: Request, res: Response) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
 
+/**
+ * Stateless MCP: every POST gets its own server and transport, built from the token of exactly this
+ * request. Nothing is kept in memory between requests, so a restart or an update never disconnects a
+ * working agent, and an old Mcp-Session-Id header from before a restart is simply ignored.
+ * (Server-initiated messages over GET/SSE are not used by this bridge.)
+ */
 app.post("/mcp", bearerAuth, mcpLimiter, mcpJson, asyncHandler(async (req, res) => {
-  const { session: existing } = findSession(req, res);
-  if (existing === null) return;
-  if (existing) {
-    await existing.transport.handleRequest(req, res, req.body);
-    return;
-  }
-
-  if (!isInitializeRequest(req.body)) {
-    res.status(400).json({ jsonrpc: "2.0", error: { code: -32000, message: "Bad Request: missing Mcp-Session-Id" }, id: null });
-    return;
-  }
-  if (mcpSessions.size >= MAX_SESSIONS) {
-    res.status(503).json({ jsonrpc: "2.0", error: { code: -32000, message: "Too many active sessions" }, id: null });
-    return;
-  }
-
-  const sessionId = randomUUID();
-  const entry = {
-    ctx: req.tokenContext!,
-    lastSeen: Date.now(),
-  } as any;
-  const server = createMcpServer(() => entry.ctx);
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: () => sessionId,
-    onsessioninitialized: (sid) => {
-      mcpSessions.set(sid, entry);
-    },
-    onsessionclosed: (sid) => {
-      void closeSession(sid);
-    },
+  const ctx = req.tokenContext!;
+  const server = createMcpServer(() => ctx);
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  res.on("close", () => {
+    void transport.close().catch(() => {});
+    void server.close().catch(() => {});
   });
-  entry.transport = transport;
-  entry.server = server;
-  transport.onclose = () => {
-    mcpSessions.delete(sessionId);
-  };
-
   await server.connect(transport);
   await transport.handleRequest(req, res, req.body);
 }));
 
-app.get("/mcp", bearerAuth, mcpLimiter, asyncHandler(async (req, res) => {
-  const { session } = findSession(req, res);
-  if (session === null) return;
-  if (!session) {
-    res.status(400).json({ error: "No active session" });
-    return;
-  }
-  await session.transport.handleRequest(req, res);
-}));
-
-app.delete("/mcp", bearerAuth, asyncHandler(async (req, res) => {
-  const { sid, session } = findSession(req, res);
-  if (session === null) return;
-  if (!session || !sid) {
-    res.status(200).end();
-    return;
-  }
-  await session.transport.handleRequest(req, res);
-  await closeSession(sid);
-}));
+// No server-to-client stream and no sessions to end
+const mcpMethodNotAllowed = (_req: Request, res: Response) => {
+  res.setHeader("Allow", "POST");
+  res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed: this server is stateless, use POST" }, id: null });
+};
+app.get("/mcp", bearerAuth, mcpMethodNotAllowed);
+app.delete("/mcp", bearerAuth, mcpMethodNotAllowed);
 
 // Errors: never leak stack traces to clients
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
@@ -212,8 +153,6 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   res.status(500).send("Internal server error");
 });
 
-startSessionSweeper();
-
 const httpServer = app.listen(config.port, () => {
   console.log(`IMAP Bridge running at ${config.baseUrl}`);
   console.log(`MCP endpoint: ${config.baseUrl}/mcp`);
@@ -228,7 +167,6 @@ async function shutdown(signal: string) {
   shuttingDown = true;
   console.log(`${signal} received, shutting down...`);
   httpServer.close();
-  await Promise.allSettled([...mcpSessions.keys()].map((id) => closeSession(id)));
   await closeAllConnections().catch(() => {});
   closeDb();
   process.exit(0);

@@ -50,7 +50,7 @@ A mail can contain text meant to steer an agent. This cannot be prevented reliab
 ## Known limits
 
 - Signatures and draft HTML from agents are stored as given. A manipulated agent could add hidden content or remote images to future drafts. Review the signature in your mail app.
-- MCP sessions and heavy parsers (PDF, large attachments) have per-request limits but no global concurrency cap yet.
+- The MCP endpoint is stateless (no server-side sessions); every request is authorised by its own bearer token. Heavy parsers (PDF, large attachments) have per-request limits but no global concurrency cap yet.
 - OAuth: refresh tokens rotate, but reuse of an old refresh token does not yet revoke the whole token family, and a reused authorisation code does not revoke tokens issued earlier.
 
 ## Operation
