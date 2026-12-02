@@ -1,7 +1,7 @@
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { simpleParser } from "mailparser";
 import { ATTACHMENT_FETCH_BYTES } from "../../imap/parse.js";
-import { getSignature, getAliases, getFromName } from "../../settings.js";
+import { getSignatures, pickSignature, getAliases, getFromName } from "../../settings.js";
 import { escapeHtml } from "../../web/views/escapeHtml.js";
 import { getAccount } from "../../imap/accounts.js";
 import { getImapClient } from "../../imap/client.js";
@@ -98,7 +98,7 @@ function addresses(list: any[] | undefined): string[] {
  * from the original message, so the answer goes out from the address the mail was sent to.
  */
 export async function createDraft(ctx: TokenContext, args: {
-  to?: string; cc?: string; subject?: string; body: string; html?: string; from?: string; signature?: boolean;
+  to?: string; cc?: string; subject?: string; body: string; html?: string; from?: string; signature?: boolean | string;
   replyTo?: { folder?: string; uid: number }; replyAll?: boolean;
   attachments?: { filename: string; contentType?: string; base64: string }[];
   attachFromMessage?: { folder?: string; uid: number; filenames?: string[] };
@@ -175,7 +175,8 @@ export async function createDraft(ctx: TokenContext, args: {
   let text = args.body;
   let html = args.html || undefined;
   if (args.signature !== false) {
-    const sig = getSignature(ctx.userId, ctx.accountId);
+    // true/undefined = the default signature of this mailbox, a string = the signature with that name
+    const sig = pickSignature(getSignatures(ctx.userId, ctx.accountId), typeof args.signature === "string" ? args.signature : undefined);
     if (sig?.text) text = `${text}\n\n-- \n${sig.text}`;
     if (sig?.html) {
       html = html

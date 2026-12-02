@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from "express";
 import { assertPublicHost } from "../imap/hostCheck.js";
 import { createCalendarAccount, getCalendarAccountsByUser, deleteCalendarAccount } from "../cal/accounts.js";
 import { listCalendars, checkCalUrl } from "../cal/caldav.js";
-import { getSendDailyLimit, setSetting, getAliases, setAliases, getFromName, setFromName, getSignature, setSignature } from "../settings.js";
+import { getSendDailyLimit, setSetting, getAliases, setAliases, getFromName, setFromName, getSignatures, setSignatures, MAX_SIGNATURES } from "../settings.js";
 import { suggestSignatureFromSent } from "../imap/signatureFromSent.js";
 import { PROVIDERS, findProvider, type ProviderPreset } from "../imap/providers.js";
 import { testConnection } from "../imap/testConnection.js";
@@ -276,7 +276,7 @@ router.get("/dashboard", requireLogin, (req, res) => {
       <td class="actions">
         <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/test">${csrf}<button class="btn-quiet btn-sm">${t("Testen", "Test")}</button></form>
         <a class="btn btn-quiet btn-sm" href="/accounts/${encodeURIComponent(a.id)}/edit">${t("Bearbeiten", "Edit")}</a>
-        <a class="btn btn-quiet btn-sm" href="/accounts/${encodeURIComponent(a.id)}/signature">${t("Signatur", "Signature")}</a>
+        <a class="btn btn-quiet btn-sm" href="/accounts/${encodeURIComponent(a.id)}/signature">${t("Signaturen", "Signatures")}</a>
         <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/delete">${csrf}<button class="btn-danger btn-sm" aria-label="${escapeHtml(a.label)} ${t("entfernen", "remove")}">${t("Entfernen", "Remove")}</button></form>
       </td>
     </tr>`;
@@ -654,33 +654,48 @@ router.post("/accounts/:id/delete", requireLogin, verifyCsrf, (req, res, next) =
   }
 });
 
-// -- Signatur pro Postfach / signature per mailbox --
-function signaturePage(req: Request, a: ImapAccount, text: string, html: string, msg?: { kind: "error" | "success"; text: string }) {
+// -- Signaturen pro Postfach / signatures per mailbox --
+type SigRow = { name: string; text: string; html: string; isDefault: boolean };
+
+function signaturePage(req: Request, a: ImapAccount, rows: SigRow[], msg?: { kind: "error" | "success"; text: string }) {
   const { t } = i18n(req);
   const user = getUserById(req.session.userId!)!;
   const csrf = csrfField(req);
-  return page(req, t("Signatur", "Signature"), `
+  // Always one empty block at the end for a new signature
+  const all = [...rows, { name: "", text: "", html: "", isDefault: rows.length === 0 }];
+  const blocks = all.map((r, i) => {
+    const isNew = i === rows.length;
+    return `
+      <fieldset${i === 0 ? ' style="border-top:0;margin-top:0;padding-top:0;"' : ""}>
+        <legend>${isNew ? t("Neue Signatur", "New signature") : escapeHtml(r.name)}</legend>
+        <label for="sig_${i}_name">${t("Name", "Name")}</label>
+        <input id="sig_${i}_name" type="text" name="sig_${i}_name" maxlength="60" value="${escapeHtml(r.name)}" placeholder="${t("z. B. Dienstlich oder Privat", "e.g. Business or Private")}">
+        <label for="sig_${i}_text">${t("Text", "Text")}</label>
+        <textarea id="sig_${i}_text" name="sig_${i}_text" rows="7" maxlength="5000" placeholder="Till Heidrich&#10;…">${escapeHtml(r.text)}</textarea>
+        <details${r.html ? " open" : ""}>
+          <summary>${t("HTML-Version (optional)", "HTML version (optional)")}</summary>
+          <textarea name="sig_${i}_html" rows="6" maxlength="100000" class="mono">${escapeHtml(r.html)}</textarea>
+        </details>
+        <label class="check"><input type="radio" name="default" value="${i}"${r.isDefault ? " checked" : ""}><span>${t("Standard", "Default")}<small>${t("Diese Signatur nehmen Agenten, wenn nichts anderes passt.", "Agents use this one unless another fits better.")}</small></span></label>
+        ${isNew ? "" : `<label class="check"><input type="checkbox" name="sig_${i}_delete" value="1"><span>${t("Löschen", "Delete")}</span></label>`}
+      </fieldset>`;
+  }).join("");
+  return page(req, t("Signaturen", "Signatures"), `
     <div class="page-head">
-      <h1>${t("Signatur für", "Signature for")} ${escapeHtml(a.label)}</h1>
-      <p>${t("Agenten hängen sie an jeden Entwurf aus diesem Postfach an. Du kannst sie hier schreiben, aus deinen gesendeten Mails vorschlagen lassen oder einen Agenten bitten, sie zu hinterlegen.", "Agents append it to every draft from this mailbox. Write it here, let it be suggested from your sent mails, or ask an agent to store it.")}</p>
+      <h1>${t("Signaturen für", "Signatures for")} ${escapeHtml(a.label)}</h1>
+      <p>${t("Mehrere Signaturen mit Namen sind möglich, etwa „Dienstlich“ und „Privat“. Agenten nehmen die passende: an Kunden die dienstliche, an Familie und Freunde die private, sonst den Standard. Du kannst einem Agenten auch sagen, welche er nehmen soll.", "Several named signatures are possible, e.g. “Business” and “Private”. Agents pick the fitting one: business for customers, private for family and friends, otherwise the default. You can also tell an agent which one to use.")}</p>
     </div>
     <div class="card">
       ${msg ? notice(msg.kind, msg.text) : ""}
       <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/signature/suggest" class="btn-row" style="margin-bottom:var(--s5)">
         ${csrf}
         <button type="submit" class="btn-quiet">${t("Vorschlag aus Gesendet", "Suggest from Sent")}</button>
-        <span class="hint">${t("Liest die letzten 12 gesendeten Mails und übernimmt, was sich am Ende wiederholt. Gespeichert wird erst mit „Speichern“.", "Reads the last 12 sent mails and takes what repeats at the end. Nothing is saved until you press “Save”.")}</span>
+        <span class="hint">${t("Liest die letzten 12 gesendeten Mails und trägt, was sich am Ende wiederholt, als neue Signatur ein. Gespeichert wird erst mit „Speichern“.", "Reads the last 12 sent mails and fills in what repeats at the end as a new signature. Nothing is saved until you press “Save”.")}</span>
       </form>
       <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/signature">
         ${csrf}
-        <label for="sig_text">${t("Signatur als Text", "Signature as text")}</label>
-        <textarea id="sig_text" name="text" rows="8" maxlength="5000" placeholder="Till Heidrich&#10;Heidrich Digital&#10;…">${escapeHtml(text)}</textarea>
-        <p class="hint">${t("Leer lassen und speichern entfernt die Signatur.", "Saving it empty removes the signature.")}</p>
-        <details${html ? " open" : ""}>
-          <summary>${t("HTML-Version (optional)", "HTML version (optional)")}</summary>
-          <textarea name="html" rows="8" maxlength="20000" class="mono">${escapeHtml(html)}</textarea>
-          <p class="hint">${t("Für HTML-Mails. Keine externen Bilder oder Tracking-Pixel. Wird hier nur als Code angezeigt.", "For HTML mails. No remote images or tracking pixels. Shown here as code only.")}</p>
-        </details>
+        <input type="hidden" name="sig_count" value="${all.length}">
+        ${blocks}
         <div class="btn-row">
           <button type="submit">${t("Speichern", "Save")}</button>
           <a class="btn btn-quiet" href="/dashboard">${t("Abbrechen", "Cancel")}</a>
@@ -695,25 +710,35 @@ function ownAccount(req: Request): ImapAccount | null {
   return a && a.user_id === req.session.userId ? a : null;
 }
 
+const toRows = (list: { name: string; text: string; html: string | null; isDefault: boolean }[]): SigRow[] =>
+  list.map((s) => ({ name: s.name, text: s.text, html: s.html ?? "", isDefault: s.isDefault }));
+
 router.get("/accounts/:id/signature", requireLogin, (req, res) => {
   const a = ownAccount(req);
   if (!a) return res.redirect("/dashboard");
-  const sig = getSignature(req.session.userId!, a.id);
-  res.send(signaturePage(req, a, sig?.text ?? "", sig?.html ?? ""));
+  res.send(signaturePage(req, a, toRows(getSignatures(req.session.userId!, a.id))));
 });
 
 router.post("/accounts/:id/signature", requireLogin, verifyCsrf, (req, res) => {
   const { t } = i18n(req);
   const a = ownAccount(req);
   if (!a) return res.redirect("/dashboard");
-  const text = str(req.body.text, 5000).replace(/^\s*--\s*\n/, "").trim();
-  const html = str(req.body.html, 20000);
-  if (!text) {
-    setSetting(req.session.userId!, `signature:${a.id}`, "");
-    return res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(t(`Signatur von ${a.label} entfernt.`, `Signature of ${a.label} removed.`))}`);
+  const count = Math.min(Math.max(parseInt(String(req.body.sig_count), 10) || 0, 0), MAX_SIGNATURES + 1);
+  const def = String(req.body.default ?? "");
+  const rows: SigRow[] = [];
+  for (let i = 0; i < count; i++) {
+    if (req.body[`sig_${i}_delete`] === "1") continue;
+    const text = str(req.body[`sig_${i}_text`], 5000);
+    if (!text) continue; // empty block (e.g. the unused "new signature")
+    rows.push({ name: str(req.body[`sig_${i}_name`], 60) || t("Standard", "Default"), text, html: str(req.body[`sig_${i}_html`], 100000), isDefault: def === String(i) });
   }
-  setSignature(req.session.userId!, a.id, { text, html: html || null });
-  res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(t(`Signatur von ${a.label} gespeichert.`, `Signature of ${a.label} saved.`))}`);
+  try {
+    setSignatures(req.session.userId!, a.id, rows.map((r) => ({ ...r, html: r.html || null })));
+  } catch (e: any) {
+    return res.send(signaturePage(req, a, rows, { kind: "error", text: e?.message || t("Nicht gespeichert.", "Not saved.") }));
+  }
+  const n = rows.length;
+  res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(t(`${a.label}: ${n} ${n === 1 ? "Signatur" : "Signaturen"} gespeichert.`, `${a.label}: ${n} signature${n === 1 ? "" : "s"} saved.`))}`);
 });
 
 router.post("/accounts/:id/signature/suggest", requireLogin, loginLimiterIp, verifyCsrf, async (req, res, next) => {
@@ -721,17 +746,18 @@ router.post("/accounts/:id/signature/suggest", requireLogin, loginLimiterIp, ver
     const { t } = i18n(req);
     const a = ownAccount(req);
     if (!a) return res.redirect("/dashboard");
-    const current = getSignature(req.session.userId!, a.id);
+    const rows = toRows(getSignatures(req.session.userId!, a.id));
     let r: { signature: string | null; looked: number };
     try {
       r = await suggestSignatureFromSent(a.id);
     } catch (e: any) {
-      return res.send(signaturePage(req, a, current?.text ?? "", current?.html ?? "", { kind: "error", text: t("Gesendete Mails konnten nicht gelesen werden: ", "Could not read sent mails: ") + (e?.message || "") }));
+      return res.send(signaturePage(req, a, rows, { kind: "error", text: t("Gesendete Mails konnten nicht gelesen werden: ", "Could not read sent mails: ") + (e?.message || "") }));
     }
     if (!r.signature) {
-      return res.send(signaturePage(req, a, current?.text ?? "", current?.html ?? "", { kind: "error", text: t(`In ${r.looked} gesendeten Mails wiederholt sich am Ende nichts. Schreib die Signatur selbst oder bitte einen Agenten darum.`, `Nothing repeats at the end of ${r.looked} sent mails. Write the signature yourself or ask an agent.`) }));
+      return res.send(signaturePage(req, a, rows, { kind: "error", text: t(`In ${r.looked} gesendeten Mails wiederholt sich am Ende nichts. Schreib die Signatur selbst oder bitte einen Agenten darum.`, `Nothing repeats at the end of ${r.looked} sent mails. Write the signature yourself or ask an agent.`) }));
     }
-    res.send(signaturePage(req, a, r.signature, current?.html ?? "", { kind: "success", text: t(`Vorschlag aus ${r.looked} gesendeten Mails. Prüfen, anpassen, speichern.`, `Suggestion from ${r.looked} sent mails. Check, adjust, save.`) }));
+    const name = t("Aus Gesendet", "From Sent");
+    res.send(signaturePage(req, a, [...rows, { name, text: r.signature, html: "", isDefault: rows.length === 0 }], { kind: "success", text: t(`Vorschlag aus ${r.looked} gesendeten Mails als „${name}“ eingetragen. Prüfen, umbenennen, speichern.`, `Suggestion from ${r.looked} sent mails added as “${name}”. Check, rename, save.`) }));
   } catch (e) {
     next(e);
   }

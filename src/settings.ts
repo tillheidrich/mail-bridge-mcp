@@ -31,6 +31,70 @@ export function setSignature(userId: string, accountId: string, sig: Signature):
   setSetting(userId, `signature:${accountId}`, JSON.stringify(sig));
 }
 
+/**
+ * Several named signatures per mailbox (e.g. "Privat" and "Dienstlich"), exactly one of them the default.
+ * Stored as setting `signatures:<accountId>`. A mailbox that only has the old single signature
+ * (`signature:<accountId>`) shows it as "Standard".
+ */
+export interface NamedSignature { name: string; text: string; html: string | null; isDefault: boolean }
+
+export const MAX_SIGNATURES = 10;
+
+export function getSignatures(userId: string, accountId: string): NamedSignature[] {
+  const raw = getSetting(userId, `signatures:${accountId}`);
+  let list: NamedSignature[] = [];
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        list = parsed
+          .filter((s) => s && typeof s.name === "string" && typeof s.text === "string")
+          .map((s) => ({ name: s.name, text: s.text, html: typeof s.html === "string" && s.html ? s.html : null, isDefault: s.isDefault === true }));
+      }
+    } catch { /* fall through to the old single signature */ }
+  }
+  if (list.length === 0) {
+    const legacy = getSignature(userId, accountId);
+    if (legacy?.text) list = [{ name: "Standard", text: legacy.text, html: legacy.html, isDefault: true }];
+  }
+  if (list.length && !list.some((s) => s.isDefault)) list[0].isDefault = true;
+  let seen = false;
+  for (const s of list) { if (s.isDefault && seen) s.isDefault = false; if (s.isDefault) seen = true; }
+  return list;
+}
+
+/** Validate and store the full list. Throws with a readable message on invalid input. */
+export function setSignatures(userId: string, accountId: string, list: NamedSignature[]): void {
+  const clean = list.map((s) => ({
+    name: s.name.replace(/[\r\n]/g, " ").trim().slice(0, 60),
+    text: s.text.replace(/^\s*--\s*\n/, "").trim().slice(0, 5000),
+    html: s.html?.trim() ? s.html.trim().slice(0, 100_000) : null,
+    isDefault: s.isDefault,
+  })).filter((s) => s.text);
+  if (clean.length > MAX_SIGNATURES) throw new Error(`At most ${MAX_SIGNATURES} signatures per mailbox`);
+  const names = new Set<string>();
+  for (const s of clean) {
+    if (!s.name) throw new Error("Every signature needs a name");
+    const key = s.name.toLowerCase();
+    if (names.has(key)) throw new Error(`Signature name used twice: ${s.name}`);
+    names.add(key);
+  }
+  if (clean.length && !clean.some((s) => s.isDefault)) clean[0].isDefault = true;
+  let seen = false;
+  for (const s of clean) { if (s.isDefault && seen) s.isDefault = false; if (s.isDefault) seen = true; }
+  setSetting(userId, `signatures:${accountId}`, JSON.stringify(clean));
+  setSetting(userId, `signature:${accountId}`, ""); // the old single signature is now part of the list
+}
+
+/** The signature to use: by name (case-insensitive) or the default. Unknown name → error listing the names. */
+export function pickSignature(list: NamedSignature[], name?: string): NamedSignature | null {
+  if (list.length === 0) return null;
+  if (!name) return list.find((s) => s.isDefault) ?? list[0];
+  const hit = list.find((s) => s.name.toLowerCase() === name.trim().toLowerCase());
+  if (!hit) throw new Error(`No signature named "${name}". Available: ${list.map((s) => s.name).join(", ")}`);
+  return hit;
+}
+
 /** Alias addresses the user allows as sender for a mailbox (dashboard). Mail to aliases arrives anyway. */
 export function getAliases(userId: string, accountId: string): string[] {
   const raw = getSetting(userId, `aliases:${accountId}`);

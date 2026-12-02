@@ -121,3 +121,35 @@ test("Verbindungen: 'alle Postfächer' überleben das Löschen eines Postfachs, 
   assert.equal(st("fest"), 1);
   assert.equal(st("alle"), 0);
 });
+
+test("Mehrere Signaturen: Standard, Auswahl per Name, alte Einzelsignatur wird übernommen", async () => {
+  const m = await load();
+  const u = m.createUser("hanna", "passwort-hanna-1234");
+  const a = account(m, u.id, "hanna1");
+  // Old single signature shows up as "Standard"
+  m.setSignature(u.id, a.id, { text: "Alt", html: null });
+  assert.deepEqual(m.getSignatures(u.id, a.id).map((s: any) => [s.name, s.isDefault]), [["Standard", true]]);
+
+  m.setSignatures(u.id, a.id, [
+    { name: "Dienstlich", text: "Till Heidrich\nHeidrich Digital", html: null, isDefault: true },
+    { name: "Privat", text: "Till", html: null, isDefault: false },
+  ]);
+  const list = m.getSignatures(u.id, a.id);
+  assert.equal(list.length, 2);
+  assert.equal(m.pickSignature(list)?.name, "Dienstlich");
+  assert.equal(m.pickSignature(list, "privat")?.text, "Till");
+  assert.throws(() => m.pickSignature(list, "Uni"), /Available: Dienstlich, Privat/);
+  assert.equal(m.getSignature(u.id, a.id), null); // old key emptied
+
+  assert.throws(() => m.setSignatures(u.id, a.id, [
+    { name: "A", text: "x", html: null, isDefault: true }, { name: "a", text: "y", html: null, isDefault: false },
+  ]), /used twice/);
+  // Two defaults → only the first stays default
+  m.setSignatures(u.id, a.id, [
+    { name: "A", text: "x", html: null, isDefault: true }, { name: "B", text: "y", html: null, isDefault: true },
+  ]);
+  assert.deepEqual(m.getSignatures(u.id, a.id).map((s: any) => s.isDefault), [true, false]);
+
+  assert.equal(m.deleteAccount(a.id, u.id), true);
+  assert.deepEqual(m.getSignatures(u.id, a.id), []);
+});

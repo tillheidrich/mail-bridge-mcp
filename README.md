@@ -10,7 +10,7 @@ It is a remote [MCP](https://modelcontextprotocol.io/) server with its own OAuth
 
 - **Several mailboxes per connection.** An agent sees exactly the mailboxes you select when you connect it.
 - **Read, search, organise.** Read mails and attachments (PDF as text), move, flag, move to trash. Nothing is ever deleted for good.
-- **Signature per mailbox.** Write it in the dashboard, let it be suggested from your sent mails, or ask an agent to store it.
+- **Signatures per mailbox.** Several named ones, e.g. business and private, one is the default. Write them in the dashboard, let one be suggested from your sent mails, or ask an agent to store it.
 - **Drafts.** Replies with the right subject and threading, attachments (uploaded or taken from another mail), HTML mails and a signature per mailbox. Drafts are normal drafts, visible in every mail app.
 - **Alias addresses.** Replies go out from the address the mail was sent to, if that address is listed as an alias of the mailbox.
 - **Sending with a limit.** `send_draft` only sends messages that already sit in the Drafts folder and are marked as drafts. You set the daily limit in the dashboard (0 = unlimited). Sending is off server-wide until you set `ALLOW_SEND=true`.

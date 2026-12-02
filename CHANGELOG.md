@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0 (2026-12-02)
+
+- Several named signatures per mailbox (e.g. “Business” and “Private”), one of them the default
+- Agents pick by name: `create_draft` takes `signature: "<name>"`, `set_signature` takes `name` and `makeDefault`, `list_accounts` lists the names
+- Dashboard: all signatures of a mailbox on one page; the suggestion from Sent is added as a new signature
+- An existing single signature becomes “Standard”
+
 ## 2.2.0 (2026-12-02)
 
 - Signature per mailbox in the dashboard: view, edit (text and optional HTML) and “Suggest from Sent”, which finds the block that repeats at the end of the last 12 sent mails, without AI
