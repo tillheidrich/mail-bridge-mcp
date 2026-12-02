@@ -91,6 +91,8 @@ Suggested working rules for your agent: [skills/mail-assistant.md](skills/mail-a
 
 The form has presets for IONOS, Strato, All-Inkl, Hetzner, mailbox.org, Posteo, GMX, WEB.DE, Telekom, Gmail (app password) and iCloud. Any other provider with IMAP and SMTP works with its own server settings.
 
+Outgoing mail uses port 587 (STARTTLS) by default, because many cloud hosts (Hetzner among them) block outgoing port 465.
+
 Microsoft 365 and Outlook.com no longer accept password logins and are not supported at the moment.
 
 ## Security

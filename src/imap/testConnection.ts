@@ -48,9 +48,9 @@ export async function testConnection(s: ConnSettings, lang: Lang = "de"): Promis
 
   let smtpOk = true;
   if (s.smtpHost) {
+    const port = s.smtpPort || 587;
     try {
       const smtpIp = await resolvePublic(s.smtpHost);
-      const port = s.smtpPort || 587;
       const implicitTls = port === 465;
       const tt = nodemailer.createTransport({
         host: smtpIp, port,
@@ -65,7 +65,10 @@ export async function testConnection(s: ConnSettings, lang: Lang = "de"): Promis
       smtp = t("ok, Anmeldung erfolgreich", "ok, login successful");
     } catch (e) {
       smtpOk = false;
-      smtp = `${t("fehlgeschlagen", "failed")}. ${short(e)}`;
+      const timedOut = /timeout|ETIMEDOUT|ECONNREFUSED/i.test(String((e as any)?.message || (e as any)?.code || ""));
+      smtp = `${t("fehlgeschlagen", "failed")}. ${short(e)}` + (timedOut && port === 465
+        ? t(" Port 465 ist bei vielen Server-Hostern gesperrt (z. B. Hetzner). Bitte Port 587 eintragen.", " Port 465 is blocked by many server hosts (e.g. Hetzner). Please use port 587.")
+        : "");
     }
   }
   return { ok: imapOk && smtpOk, imap, smtp };

@@ -67,7 +67,7 @@ Ein Agent bekommt nur die Werkzeuge angezeigt, für die er ein Recht hat. Vorsch
 
 ## Anbieter
 
-Vorlagen gibt es für IONOS, Strato, All-Inkl, Hetzner, mailbox.org, Posteo, GMX, WEB.DE, Telekom, Gmail (App-Passwort) und iCloud. Jeder andere Anbieter mit IMAP und SMTP funktioniert mit eigenen Servereinstellungen. Microsoft 365 und Outlook.com erlauben keine Anmeldung per Passwort mehr und werden derzeit nicht unterstützt.
+Vorlagen gibt es für IONOS, Strato, All-Inkl, Hetzner, mailbox.org, Posteo, GMX, WEB.DE, Telekom, Gmail (App-Passwort) und iCloud. Jeder andere Anbieter mit IMAP und SMTP funktioniert mit eigenen Servereinstellungen. Für den Versand ist Port 587 (STARTTLS) voreingestellt, weil viele Cloud-Hoster (auch Hetzner) ausgehend Port 465 sperren. Microsoft 365 und Outlook.com erlauben keine Anmeldung per Passwort mehr und werden derzeit nicht unterstützt.
 
 ## Sicherheit
 

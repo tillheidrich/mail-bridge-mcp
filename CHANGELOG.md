@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.2 (2026-12-02)
+
+- SMTP presets and the form default use port 587 (STARTTLS). Many cloud hosts, Hetzner among them, block outgoing port 465, which showed as "Connection timeout".
+- The connection test says so when port 465 times out.
+
 ## 2.0.1 (2026-11-29)
 
 Fixes from a second independent code and security review.

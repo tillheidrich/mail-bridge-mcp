@@ -463,7 +463,7 @@ function accountForm(req: Request, opts: { action: string; title: string; intro:
           <legend>${t("Ausgang (SMTP)", "Outgoing (SMTP)")}</legend>
           <div class="row">
             <div><label for="smtp_host">Server</label><input id="smtp_host" type="text" name="smtp_host" maxlength="253" value="${v(a?.smtp_host)}" placeholder="${t("smtp.beispiel.de", "smtp.example.com")}"></div>
-            <div><label for="smtp_port">Port</label><input id="smtp_port" type="number" name="smtp_port" min="1" max="65535" value="${v(a?.smtp_port ?? 465)}"></div>
+            <div><label for="smtp_port">Port</label><input id="smtp_port" type="number" name="smtp_port" min="1" max="65535" value="${v(a?.smtp_port ?? 587)}"></div>
             <div><label for="smtp_tls">${t("Verschlüsselung", "Encryption")}</label><select id="smtp_tls" name="smtp_tls">${tls(a ? a.smtp_tls === 1 : true)}</select></div>
           </div>
         </fieldset>
