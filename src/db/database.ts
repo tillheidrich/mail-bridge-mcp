@@ -150,6 +150,13 @@ const MIGRATIONS: ((db: Database.Database) => void)[] = [
       CREATE INDEX IF NOT EXISTS idx_send_ledger_user_ts ON send_ledger(user_id, ts);
     `);
   },
+  // 5: a connection can cover all mailboxes of the user, including ones added later
+  (db) => {
+    db.exec(`
+      ALTER TABLE oauth_codes ADD COLUMN all_accounts INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE oauth_tokens ADD COLUMN all_accounts INTEGER NOT NULL DEFAULT 0;
+    `);
+  },
 ];
 
 export function getDb(): Database.Database {

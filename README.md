@@ -79,7 +79,7 @@ On first connect the bridge opens in your browser. There you choose mailboxes an
 | `cal:read` | Read calendars |
 | `cal:write` | Create events |
 
-An agent only sees the tools it has a permission for.
+An agent only sees the tools it has a permission for. You can change the mailboxes of a connection later in the dashboard, or choose “All mailboxes, including future ones”, so new mailboxes need no reconnect.
 
 ## Tools
 

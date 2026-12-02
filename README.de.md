@@ -63,7 +63,7 @@ Beim ersten Verbinden öffnet sich die Brücke im Browser. Dort wählst du die P
 | `cal:read` | Kalender lesen |
 | `cal:write` | Termine anlegen |
 
-Ein Agent bekommt nur die Werkzeuge angezeigt, für die er ein Recht hat. Vorschlag für Arbeitsregeln: [skills/mail-assistent.de.md](skills/mail-assistent.de.md).
+Ein Agent bekommt nur die Werkzeuge angezeigt, für die er ein Recht hat. Die Postfächer einer Verbindung änderst du später im Dashboard, oder du wählst „Alle Postfächer, auch künftige“. Dann musst du für neue Postfächer nicht neu verbinden. Vorschlag für Arbeitsregeln: [skills/mail-assistent.de.md](skills/mail-assistent.de.md).
 
 ## Anbieter
 

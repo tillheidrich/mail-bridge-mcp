@@ -21,17 +21,18 @@ router.post("/oauth/token", (req, res) => {
   res.status(400).json({ error: "unsupported_grant_type" });
 });
 
-function issueTokens(t: { client_id: string; user_id: string; account_id: string; account_ids?: string | null; scopes: string }) {
+function issueTokens(t: { client_id: string; user_id: string; account_id: string; account_ids?: string | null; scopes: string; all_accounts?: number }) {
   const accountIds = parseAccountIds(t);
   const accessToken = newToken();
   const refreshToken = newToken();
   getDb().prepare(`
-    INSERT INTO oauth_tokens (id, access_token, refresh_token, client_id, user_id, account_id, account_ids, scopes, access_token_expires_at, refresh_token_expires_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO oauth_tokens (id, access_token, refresh_token, client_id, user_id, account_id, account_ids, scopes, access_token_expires_at, refresh_token_expires_at, all_accounts)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     randomUUID(), hashToken(accessToken), hashToken(refreshToken), t.client_id, t.user_id, accountIds[0], accountIds.join(","), t.scopes,
     new Date(Date.now() + ACCESS_TTL_S * 1000).toISOString(),
     new Date(Date.now() + REFRESH_TTL_MS).toISOString(),
+    t.all_accounts ? 1 : 0,
   );
   return {
     access_token: accessToken,
@@ -99,8 +100,10 @@ function handleRefreshToken(req: any, res: any) {
     return res.status(400).json({ error: "invalid_grant", error_description: "Client mismatch" });
   }
   // Accounts may have been deleted in the meantime: keep only those that still exist
-  const stillThere = parseAccountIds(token).filter((id) =>
-    db.prepare("SELECT 1 FROM imap_accounts WHERE id = ? AND user_id = ?").get(id, token.user_id));
+  const stillThere = token.all_accounts
+    ? (db.prepare("SELECT id FROM imap_accounts WHERE user_id = ? ORDER BY created_at").all(token.user_id) as { id: string }[]).map((r) => r.id)
+    : parseAccountIds(token).filter((id) =>
+      db.prepare("SELECT 1 FROM imap_accounts WHERE id = ? AND user_id = ?").get(id, token.user_id));
   if (stillThere.length === 0) {
     db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE id = ?").run(token.id);
     return res.status(400).json({ error: "invalid_grant", error_description: "Account no longer exists" });

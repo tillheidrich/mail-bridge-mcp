@@ -3,6 +3,7 @@ import { getDb } from "../db/database.js";
 import { config } from "../config.js";
 import { hashToken } from "./tokenHash.js";
 import { parseAccountIds, type OAuthToken } from "../types.js";
+import { getAccountsByUser } from "../imap/accounts.js";
 
 function challenge(error?: string, description?: string): string {
   // RFC 9728: point MCP clients to the authorization server metadata
@@ -36,7 +37,8 @@ export function bearerAuth(req: Request, res: Response, next: NextFunction) {
   req.tokenContext = {
     userId: token.user_id,
     accountId: token.account_id,
-    accountIds: parseAccountIds(token),
+    // "All mailboxes" connections follow the dashboard live: new mailboxes are included at once
+    accountIds: token.all_accounts ? getAccountsByUser(token.user_id).map((a) => a.id) : parseAccountIds(token),
     // Fail closed: without ALLOW_SEND no token can send, whatever it was granted earlier
     scopes: token.scopes.split(" ").filter((s) => s !== "mail:send" || config.allowSend),
     clientId: token.client_id,

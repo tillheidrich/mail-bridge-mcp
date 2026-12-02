@@ -44,6 +44,8 @@ export interface OAuthCode {
   code_challenge: string;
   expires_at: string;
   used: number;
+  /** 1 = all mailboxes of the user, including ones added later */
+  all_accounts?: number;
 }
 
 export interface OAuthToken {
@@ -58,6 +60,8 @@ export interface OAuthToken {
   access_token_expires_at: string;
   refresh_token_expires_at: string | null;
   revoked: number;
+  /** 1 = all mailboxes of the user, including ones added later */
+  all_accounts?: number;
 }
 
 export const SCOPES = {

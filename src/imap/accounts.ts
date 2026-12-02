@@ -74,7 +74,8 @@ export function deleteAccount(id: string, userId: string): boolean {
     // Codes/tokens may list the account in account_ids (several mailboxes per connection)
     const listed = "(account_id = ? OR instr(',' || COALESCE(account_ids, '') || ',', ',' || ? || ',') > 0)";
     db.prepare(`DELETE FROM oauth_codes WHERE ${listed}`).run(id, id);
-    db.prepare(`UPDATE oauth_tokens SET revoked = 1 WHERE ${listed}`).run(id, id);
+    // Connections with a fixed list are revoked (fail closed); "all mailboxes" connections just lose this one
+    db.prepare(`UPDATE oauth_tokens SET revoked = 1 WHERE all_accounts = 0 AND ${listed}`).run(id, id);
     db.prepare("DELETE FROM imap_accounts WHERE id = ? AND user_id = ?").run(id, userId);
     // Per-mailbox settings (signature, aliases, sender name) go with the mailbox
     db.prepare("DELETE FROM user_settings WHERE user_id = ? AND key IN (?, ?, ?)").run(userId, `signature:${id}`, `aliases:${id}`, `fromname:${id}`);

@@ -108,7 +108,8 @@ router.post("/oauth/authorize", verifyCsrf, (req, res) => {
   }
   // Several mailboxes per connection: checkboxes account_<id>. Only the user's own accounts count.
   const accounts = getAccountsByUser(req.session.userId);
-  const accountIds = accounts.map((a) => a.id).filter((id) => req.body[`account_${id}`]);
+  const allAccounts = req.body.all_accounts === "1";
+  const accountIds = allAccounts ? accounts.map((a) => a.id) : accounts.map((a) => a.id).filter((id) => req.body[`account_${id}`]);
   if (accountIds.length === 0) {
     return res.status(400).send(tr(langOf(req))("Bitte mindestens ein Postfach auswählen.", "Please select at least one mailbox."));
   }
@@ -117,9 +118,9 @@ router.post("/oauth/authorize", verifyCsrf, (req, res) => {
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
   getDb().prepare(`
-    INSERT INTO oauth_codes (code, client_id, user_id, account_id, account_ids, redirect_uri, scopes, code_challenge, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(hashToken(code), p.client_id, req.session.userId, accountIds[0], accountIds.join(","), p.redirect_uri, grantedScopes.join(" "), p.code_challenge, expiresAt);
+    INSERT INTO oauth_codes (code, client_id, user_id, account_id, account_ids, redirect_uri, scopes, code_challenge, expires_at, all_accounts)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(hashToken(code), p.client_id, req.session.userId, accountIds[0], accountIds.join(","), p.redirect_uri, grantedScopes.join(" "), p.code_challenge, expiresAt, allAccounts ? 1 : 0);
 
   redirectUrl.searchParams.set("code", code);
   res.redirect(redirectUrl.toString());
@@ -177,7 +178,7 @@ function renderConsentPage(opts: {
         <fieldset style="border-top:0;margin-top:0;padding-top:0;">
           <legend>${t("Postfächer", "Mailboxes")}</legend>
           ${opts.accounts.length > 0
-            ? accountOptions
+            ? accountOptions + `<label class="check"><input type="checkbox" name="all_accounts" value="1"><span>${t("Alle Postfächer, auch künftige", "All mailboxes, including future ones")}<small>${t("Neue Postfächer aus dem Dashboard kommen automatisch dazu. Ändern lässt sich das jederzeit im Dashboard.", "Mailboxes you add later are included automatically. You can change this any time in the dashboard.")}</small></span></label>`
             : `<div class="error">${t("Es ist noch kein Postfach eingerichtet.", "No mailbox is set up yet.")} <a href="/accounts/add">${t("Erst ein Postfach hinzufügen", "Add a mailbox first")}</a>.</div>`}
         </fieldset>
         <fieldset>

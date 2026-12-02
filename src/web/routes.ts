@@ -235,7 +235,7 @@ router.get("/dashboard", requireLogin, (req, res) => {
   const db = getDb();
 
   const tokens = db.prepare(`
-    SELECT t.id, t.scopes, t.access_token_expires_at, t.refresh_token_expires_at, t.client_id,
+    SELECT t.id, t.scopes, t.access_token_expires_at, t.refresh_token_expires_at, t.client_id, t.all_accounts,
            c.client_name,
            (SELECT group_concat(a.label, ', ') FROM imap_accounts a
              WHERE instr(',' || COALESCE(t.account_ids, t.account_id) || ',', ',' || a.id || ',') > 0) AS account_label
@@ -291,11 +291,12 @@ router.get("/dashboard", requireLogin, (req, res) => {
 
   const tokenRows = tokens.map((tk) => `
     <tr>
-      <td><strong>${escapeHtml(tk.client_name || tk.client_id.slice(0, 8) + "…")}</strong><span class="sub">${escapeHtml(tk.account_label || "")}</span></td>
+      <td><strong>${escapeHtml(tk.client_name || tk.client_id.slice(0, 8) + "…")}</strong><span class="sub">${tk.all_accounts ? t("Alle Postfächer, auch künftige", "All mailboxes, including future ones") : escapeHtml(tk.account_label || "")}</span></td>
       <td><div class="chips">${String(tk.scopes).split(" ").filter(Boolean).map((s: string) =>
         `<span class="chip${s === "mail:send" ? " send" : ""}">${escapeHtml(pick(lang, SCOPE_LABEL[s], s))}</span>`).join("")}</div></td>
       <td><span class="time">${t("bis", "until")} ${fmtTime(lang, tk.refresh_token_expires_at || tk.access_token_expires_at, true)}</span></td>
       <td class="actions">
+        <a class="btn btn-quiet btn-sm" href="/tokens/${encodeURIComponent(tk.id)}/accounts">${t("Postfächer", "Mailboxes")}</a>
         <form method="POST" action="/tokens/${encodeURIComponent(tk.id)}/revoke">${csrf}<button class="btn-danger btn-sm">${t("Trennen", "Disconnect")}</button></form>
       </td>
     </tr>`).join("");
@@ -731,6 +732,64 @@ router.post("/tokens/:id/revoke", requireLogin, verifyCsrf, (req, res) => {
   getDb().prepare("UPDATE oauth_tokens SET revoked = 1 WHERE id = ? AND user_id = ?")
     .run(req.params.id, req.session.userId!);
   res.redirect("/dashboard");
+});
+
+// -- Postfächer einer Verbindung ändern (ohne neu zu verbinden) / change the mailboxes of a connection --
+function ownActiveToken(id: string, userId: string): any {
+  return getDb().prepare(`
+    SELECT t.*, c.client_name FROM oauth_tokens t LEFT JOIN oauth_clients c ON c.client_id = t.client_id
+    WHERE t.id = ? AND t.user_id = ? AND t.revoked = 0
+  `).get(id, userId);
+}
+
+router.get("/tokens/:id/accounts", requireLogin, (req, res) => {
+  const { t } = i18n(req);
+  const user = getUserById(req.session.userId!)!;
+  const tk = ownActiveToken(String(req.params.id), user.id);
+  if (!tk) return res.redirect("/dashboard");
+  const granted = new Set(String(tk.account_ids || tk.account_id || "").split(",").filter(Boolean));
+  const accounts = getAccountsByUser(user.id);
+  const name = tk.client_name || String(tk.client_id).slice(0, 8) + "…";
+  res.send(page(req, t("Postfächer der Verbindung", "Mailboxes of the connection"), `
+    <div class="page-head">
+      <h1>${t("Postfächer für", "Mailboxes for")} ${escapeHtml(name)}</h1>
+      <p>${t("Gilt sofort, ohne neu zu verbinden. Die Rechte bleiben, wie sie beim Verbinden gewählt wurden.", "Applies immediately, no reconnect needed. Permissions stay as chosen when connecting.")}</p>
+    </div>
+    <div class="card">
+      ${notice("error", req.query.error as string | undefined)}
+      <form method="POST" action="/tokens/${encodeURIComponent(tk.id)}/accounts">
+        ${csrfField(req)}
+        <label class="check"><input type="checkbox" name="all_accounts" value="1"${tk.all_accounts ? " checked" : ""}><span>${t("Alle Postfächer, auch künftige", "All mailboxes, including future ones")}<small>${t("Ist das angehakt, gelten die einzelnen Häkchen unten nicht.", "When this is ticked, the single boxes below do not apply.")}</small></span></label>
+        <fieldset>
+          <legend>${t("Oder nur diese", "Or only these")}</legend>
+          ${accounts.map((a) => `<label class="check"><input type="checkbox" name="account_${escapeHtml(a.id)}" value="1"${granted.has(a.id) ? " checked" : ""}><span>${escapeHtml(a.label)}<small class="mono">${escapeHtml(a.username)}</small></span></label>`).join("\n")}
+        </fieldset>
+        <div class="btn-row">
+          <button type="submit">${t("Speichern", "Save")}</button>
+          <a class="btn btn-quiet" href="/dashboard">${t("Abbrechen", "Cancel")}</a>
+        </div>
+      </form>
+    </div>
+  `, user.username, csrfField(req), { narrow: true }));
+});
+
+router.post("/tokens/:id/accounts", requireLogin, verifyCsrf, (req, res) => {
+  const { t } = i18n(req);
+  const userId = req.session.userId!;
+  const id = String(req.params.id);
+  const tk = ownActiveToken(id, userId);
+  if (!tk) return res.redirect("/dashboard");
+  const all = req.body.all_accounts === "1";
+  const own = getAccountsByUser(userId).map((a) => a.id); // only the user's own mailboxes can be granted
+  const chosen = all ? own : own.filter((aid) => req.body[`account_${aid}`]);
+  if (chosen.length === 0) {
+    return res.redirect(`/tokens/${encodeURIComponent(id)}/accounts?error=${encodeURIComponent(t("Bitte mindestens ein Postfach wählen, oder die Verbindung trennen.", "Choose at least one mailbox, or disconnect."))}`);
+  }
+  // Keep the primary account if it is still included, so running agent sessions stay valid
+  const primary = chosen.includes(tk.account_id) ? tk.account_id : chosen[0];
+  getDb().prepare("UPDATE oauth_tokens SET account_ids = ?, account_id = ?, all_accounts = ? WHERE id = ? AND user_id = ? AND revoked = 0")
+    .run(chosen.join(","), primary, all ? 1 : 0, id, userId);
+  res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(t("Postfächer der Verbindung gespeichert.", "Mailboxes of the connection saved."))}`);
 });
 
 // -- Passwort ändern / change password --

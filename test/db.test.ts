@@ -105,3 +105,19 @@ test("Sendelimit: Plätze werden vor dem Senden reserviert", async () => {
   m.setSetting(u.id, "send_daily_limit", "0");
   m.settleSend(m.reserveSend(u.id).id, true); // 0 = unlimited
 });
+
+test("Verbindungen: 'alle Postfächer' überleben das Löschen eines Postfachs, feste Listen werden getrennt", async () => {
+  const m = await load();
+  const u = m.createUser("gerd", "passwort-gerd-12345");
+  const a = account(m, u.id, "gerd1");
+  const b = account(m, u.id, "gerd2");
+  const db = m.getDb();
+  const ins = db.prepare(`INSERT INTO oauth_tokens (id, access_token, refresh_token, client_id, user_id, account_id, account_ids, scopes, access_token_expires_at, refresh_token_expires_at, all_accounts)
+    VALUES (?, ?, ?, 'c', ?, ?, ?, 'mail:read', '2999-01-01', '2999-01-01', ?)`);
+  ins.run("fest", "h1", "r1", u.id, a.id, `${a.id},${b.id}`, 0);
+  ins.run("alle", "h2", "r2", u.id, a.id, `${a.id},${b.id}`, 1);
+  assert.equal(m.deleteAccount(b.id, u.id), true);
+  const st = (id: string) => (db.prepare("SELECT revoked FROM oauth_tokens WHERE id = ?").get(id) as any).revoked;
+  assert.equal(st("fest"), 1);
+  assert.equal(st("alle"), 0);
+});

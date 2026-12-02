@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.0 (2026-12-02)
+
+- Change the mailboxes of a connection in the dashboard (“Mailboxes” next to each connected agent), without reconnecting
+- New option on the consent page and in the dashboard: “All mailboxes, including future ones”. Mailboxes added later are included at once; deleting a mailbox no longer disconnects such a connection
+
 ## 2.0.2 (2026-12-02)
 
 - SMTP presets and the form default use port 587 (STARTTLS). Many cloud hosts, Hetzner among them, block outgoing port 465, which showed as "Connection timeout".
