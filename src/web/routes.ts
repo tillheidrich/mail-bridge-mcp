@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from "express";
 import { assertPublicHost } from "../imap/hostCheck.js";
 import { createCalendarAccount, getCalendarAccountsByUser, deleteCalendarAccount } from "../cal/accounts.js";
 import { listCalendars, checkCalUrl } from "../cal/caldav.js";
-import { getSendDailyLimit, setSetting, getAliases, setAliases, getFromName, setFromName, getSignatures, setSignatures, MAX_SIGNATURES } from "../settings.js";
+import { getSendDailyLimit, getSendConfirm, getSendDelay, SEND_DELAY_MAX, getAccessLevel, setAccessLevel, ACCESS_LEVELS, type AccessLevel, setSetting, getAliases, setAliases, getFromName, setFromName, getSignatures, setSignatures, MAX_SIGNATURES } from "../settings.js";
 import { suggestSignatureFromSent } from "../imap/signatureFromSent.js";
 import { PROVIDERS, findProvider, type ProviderPreset } from "../imap/providers.js";
 import { testConnection } from "../imap/testConnection.js";
@@ -18,6 +18,7 @@ import { escapeHtml } from "./views/escapeHtml.js";
 import { csrfField, verifyCsrf } from "./csrf.js";
 import { rateLimit } from "./rateLimit.js";
 import { sentLast24h } from "../mcp/sendBudget.js";
+import { listOutbox, cancelQueued } from "../mcp/outbox.js";
 import { portAllowed, IMAP_PORTS, SMTP_PORTS } from "../imap/hostCheck.js";
 import { langOf, tr, setLangCookie, locale, type Lang, type T } from "./i18n.js";
 import type { ImapAccount } from "../types.js";
@@ -114,13 +115,24 @@ const TOOL_LABEL: Record<string, [string, string]> = {
   flag_message: ["Markiert", "Flagged"],
   unsubscribe: ["Abbestellt", "Unsubscribed"],
   create_draft: ["Entwurf angelegt", "Created draft"],
-  send_draft: ["Gesendet", "Sent"],
+  send_draft: ["Senden angestoßen", "Send requested"],
+  outbox_send: ["Gesendet (Postausgang)", "Sent (outbox)"],
+  cancel_send: ["Senden zurückgenommen", "Send taken back"],
+  list_outbox: ["Postausgang gelesen", "Read outbox"],
+  get_thread: ["Verlauf gelesen", "Read conversation"],
   triage_overview: ["Übersicht erstellt", "Built overview"],
   get_signature: ["Signatur gelesen", "Read signature"],
   set_signature: ["Signatur gespeichert", "Saved signature"],
   list_calendars: ["Kalender abgefragt", "Listed calendars"],
   list_events: ["Termine gelesen", "Read events"],
   create_event: ["Termin angelegt", "Created event"],
+};
+
+const ACCESS_LABEL: Record<AccessLevel, [string, string]> = {
+  read: ["Nur lesen", "Read only"],
+  organize: ["Lesen und sortieren", "Read and organise"],
+  draft: ["Bis Entwurf", "Up to drafts"],
+  send: ["Alles inkl. Senden", "Everything incl. sending"],
 };
 
 const pick = (lang: Lang, pair: [string, string] | undefined, fallback: string) => (pair ? pair[lang === "en" ? 1 : 0] : fallback);
@@ -261,6 +273,21 @@ router.get("/dashboard", requireLogin, (req, res) => {
   const actions24 = count24();
   const sent24 = sentLast24h(user.id);
   const sendLimit = getSendDailyLimit(user.id);
+  const sendConfirm = getSendConfirm(user.id);
+  const sendDelay = getSendDelay(user.id);
+  const outbox = listOutbox(user.id, undefined, 15);
+  const labelOf = new Map(accounts.map((a) => [a.id, a.label]));
+  const STATE: Record<string, [string, string]> = {
+    pending: ["wartet", "waiting"], sending: ["wird gesendet", "sending"], sent: ["gesendet", "sent"],
+    failed: ["nicht gesendet", "not sent"], cancelled: ["zurückgenommen", "taken back"],
+  };
+  const outboxRows = outbox.map((o) => `
+    <tr>
+      <td><span class="time">${fmtTime(lang, o.send_at)}</span></td>
+      <td>${escapeHtml(labelOf.get(o.account_id) || "")}<span class="sub">${t("Entwurf", "Draft")} ${o.uid}</span></td>
+      <td>${o.state === "sent" ? `<span class="tag-ok">${escapeHtml(pick(lang, STATE[o.state], o.state))}</span>` : o.state === "failed" ? `<span class="tag-err">${escapeHtml(pick(lang, STATE[o.state], o.state))}</span>` : escapeHtml(pick(lang, STATE[o.state], o.state))}<span class="sub">${escapeHtml(o.state === "failed" ? o.info || "" : "")}</span></td>
+      <td class="actions">${o.state === "pending" ? `<form method="POST" action="/outbox/${o.id}/cancel">${csrf}<button class="btn-danger btn-sm">${t("Zurücknehmen", "Take back")}</button></form>` : ""}</td>
+    </tr>`).join("");
   const mcpUrl = `${config.baseUrl}/mcp`;
 
   const testMsg = typeof req.query.test === "string" ? String(req.query.test).slice(0, 600) : "";
@@ -269,10 +296,15 @@ router.get("/dashboard", requireLogin, (req, res) => {
   const accountRows = accounts.map((a) => {
     const aliases = getAliases(user.id, a.id);
     const aliasText = aliases.length ? ` · ${aliases.length} ${aliases.length === 1 ? "Alias" : t("Aliasse", "aliases")}` : "";
+    const level = getAccessLevel(user.id, a.id);
     return `
     <tr>
       <td><strong>${escapeHtml(a.label)}</strong><span class="sub">${escapeHtml(a.username)}${aliasText}</span></td>
       <td><span class="time">${escapeHtml(a.imap_host)}</span></td>
+      <td><form method="POST" action="/accounts/${encodeURIComponent(a.id)}/access" class="inline">${csrf}
+        <label class="sr-only" for="lvl-${escapeHtml(a.id)}">${t("Agenten dürfen", "Agents may")}</label>
+        <select id="lvl-${escapeHtml(a.id)}" name="level">${ACCESS_LEVELS.map((l) => `<option value="${l}"${l === level ? " selected" : ""}>${escapeHtml(pick(lang, ACCESS_LABEL[l], l))}</option>`).join("")}</select>
+        <button class="btn-quiet btn-sm">OK</button></form></td>
       <td class="actions">
         <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/test">${csrf}<button class="btn-quiet btn-sm">${t("Testen", "Test")}</button></form>
         <a class="btn btn-quiet btn-sm" href="/accounts/${encodeURIComponent(a.id)}/edit">${t("Bearbeiten", "Edit")}</a>
@@ -350,7 +382,7 @@ router.get("/dashboard", requireLogin, (req, res) => {
       </div>
       ${testMsg ? notice(testOk ? "success" : "error", testMsg) : ""}
       ${accounts.length ? `<div class="scroll"><table>
-        <thead><tr><th>${t("Postfach", "Mailbox")}</th><th>Server</th><th></th></tr></thead>
+        <thead><tr><th>${t("Postfach", "Mailbox")}</th><th>Server</th><th>${t("Agenten dürfen", "Agents may")}</th><th></th></tr></thead>
         <tbody>${accountRows}</tbody></table></div>`
         : `<p class="empty">${t("Noch kein Postfach. Ohne Postfach sehen die Agenten nichts.", "No mailbox yet. Without one, agents see nothing.")}</p>`}
     </section>
@@ -366,16 +398,30 @@ router.get("/dashboard", requireLogin, (req, res) => {
       </section>
 
       <section class="card" aria-labelledby="set-h">
-        <div class="section-head"><h2 id="set-h">${t("Sendelimit", "Send limit")}</h2></div>
+        <div class="section-head"><h2 id="set-h">${t("Senden", "Sending")}</h2></div>
         <form method="POST" action="/settings">
           ${csrf}
           <label for="limit">${t("Mails pro 24 Stunden, die Agenten selbst senden dürfen", "Mails per 24 hours that agents may send themselves")}</label>
           <input id="limit" type="number" name="send_daily_limit" value="${sendLimit}" min="0" max="100000" required inputmode="numeric">
           <p class="hint">${t("0 heißt unbegrenzt. Die Änderung gilt sofort.", "0 means unlimited. Changes apply immediately.")}${config.allowSend ? "" : " " + t("Senden ist auf dem Server derzeit abgeschaltet (ALLOW_SEND).", "Sending is currently switched off on this server (ALLOW_SEND).")}</p>
+          <label class="check"><input type="checkbox" name="send_confirm" value="1"${sendConfirm ? " checked" : ""}><span>${t("Vor dem Senden bestätigen", "Confirm before sending")}<small>${t("Der Agent zeigt dir erst eine Vorschau und sendet nur nach deinem Ja.", "The agent first shows you a preview and only sends after your yes.")}</small></span></label>
+          <label for="delay">${t("Rücknahmefrist in Sekunden", "Undo window in seconds")}</label>
+          <input id="delay" type="number" name="send_delay_seconds" value="${sendDelay}" min="0" max="${SEND_DELAY_MAX}" required inputmode="numeric">
+          <p class="hint">${t("So lange wartet eine Mail im Postausgang und lässt sich zurücknehmen. 0 = sofort senden.", "How long a mail waits in the outbox and can be taken back. 0 = send at once.")}</p>
           <button type="submit" class="btn-quiet">${t("Speichern", "Save")}</button>
         </form>
       </section>
     </div>
+
+    ${outbox.length ? `<section class="card" aria-labelledby="out-h">
+      <div class="section-head">
+        <h2 id="out-h">${t("Postausgang", "Outbox")}</h2>
+        <p>${t("Bestätigte und geplante Mails. Solange sie warten, kannst du sie zurücknehmen; der Entwurf bleibt dann erhalten.", "Confirmed and scheduled mails. While they wait you can take them back; the draft stays.")}</p>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th>${t("Versand", "Send time")}</th><th>${t("Postfach", "Mailbox")}</th><th>${t("Stand", "State")}</th><th></th></tr></thead>
+        <tbody>${outboxRows}</tbody></table></div>
+    </section>` : ""}
 
     <section class="card" aria-labelledby="tok-h">
       <div class="section-head">
@@ -767,10 +813,39 @@ router.post("/accounts/:id/signature/suggest", requireLogin, loginLimiterIp, ver
 router.post("/settings", requireLogin, verifyCsrf, (req, res) => {
   const { t } = i18n(req);
   const n = Number(req.body.send_daily_limit);
+  const d = Number(req.body.send_delay_seconds);
   if (!Number.isInteger(n) || n < 0 || n > 100000) return res.redirect("/dashboard");
+  if (!Number.isInteger(d) || d < 0 || d > SEND_DELAY_MAX) return res.redirect("/dashboard");
+  const confirm = req.body.send_confirm === "1";
   setSetting(req.session.userId!, "send_daily_limit", String(n));
-  const msg = n === 0 ? t("Sendelimit aufgehoben.", "Send limit removed.") : t(`Sendelimit: ${n} Mails pro 24 Stunden.`, `Send limit: ${n} mails per 24 hours.`);
+  setSetting(req.session.userId!, "send_delay_seconds", String(d));
+  setSetting(req.session.userId!, "send_confirm", confirm ? "1" : "0");
+  const msg = [
+    n === 0 ? t("Kein Sendelimit.", "No send limit.") : t(`Sendelimit: ${n} Mails pro 24 Stunden.`, `Send limit: ${n} mails per 24 hours.`),
+    confirm ? t("Senden mit Bestätigung.", "Sending with confirmation.") : t("Senden ohne Bestätigung.", "Sending without confirmation."),
+    d ? t(`Rücknahmefrist ${d} Sekunden.`, `Undo window ${d} seconds.`) : t("Keine Rücknahmefrist.", "No undo window."),
+  ].join(" ");
   res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(msg)}`);
+});
+
+router.post("/outbox/:id/cancel", requireLogin, verifyCsrf, (req, res) => {
+  const { t } = i18n(req);
+  const id = Number(req.params.id);
+  const r = Number.isInteger(id) ? cancelQueued(req.session.userId!, id) : { cancelled: false, state: null };
+  const msg = r.cancelled
+    ? t("Zurückgenommen. Der Entwurf liegt weiter im Entwurfsordner.", "Taken back. The draft is still in the Drafts folder.")
+    : r.state === "sent" ? t("Zu spät: Die Mail ist schon raus.", "Too late: the mail has already gone out.") : t("Nichts zurückzunehmen.", "Nothing to take back.");
+  res.redirect(`/dashboard?ok=${r.cancelled ? 1 : 0}&test=${encodeURIComponent(msg)}`);
+});
+
+router.post("/accounts/:id/access", requireLogin, verifyCsrf, (req, res) => {
+  const { lang, t } = i18n(req);
+  const a = getAccount(String(req.params.id));
+  if (!a || a.user_id !== req.session.userId) return res.redirect("/dashboard");
+  const level = String(req.body.level) as AccessLevel;
+  if (!ACCESS_LEVELS.includes(level)) return res.redirect("/dashboard");
+  setAccessLevel(req.session.userId!, a.id, level);
+  res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(`${a.label}: ${pick(lang, ACCESS_LABEL[level], level)}. ${t("Gilt sofort.", "Applies immediately.")}`)}`);
 });
 
 // -- Kalender / calendars --

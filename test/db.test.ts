@@ -153,3 +153,58 @@ test("Mehrere Signaturen: Standard, Auswahl per Name, alte Einzelsignatur wird �
   assert.equal(m.deleteAccount(a.id, u.id), true);
   assert.deepEqual(m.getSignatures(u.id, a.id), []);
 });
+
+test("Sendeschutz: Best채tigung und 10 Sekunden R체cknahme sind Standard, abschaltbar", async () => {
+  const m = await load();
+  const u = m.createUser("sendschutz", "passwort-sendschutz-1");
+  assert.equal(m.getSendConfirm(u.id), true);
+  assert.equal(m.getSendDelay(u.id), 10);
+  m.setSetting(u.id, "send_confirm", "0");
+  m.setSetting(u.id, "send_delay_seconds", "0");
+  assert.equal(m.getSendConfirm(u.id), false);
+  assert.equal(m.getSendDelay(u.id), 0);
+  m.setSetting(u.id, "send_delay_seconds", "99999");
+  assert.equal(m.getSendDelay(u.id), 10, "Unsinn f채llt auf den Standard zur체ck");
+});
+
+test("Postausgang: zur체cknehmen nur eigene wartende Mails, nie doppelt beanspruchen", async () => {
+  const m = await load();
+  const outbox = await import("../src/mcp/outbox.js");
+  const alice = m.createUser("outbox-alice", "passwort-alice-outbox");
+  const bob = m.createUser("outbox-bob", "passwort-bob-outbox1");
+  const a1 = account(m, alice.id, "outbox1");
+  const db = m.getDb();
+  const ins = (uid: number) => Number(db.prepare("INSERT INTO send_queue (user_id, account_id, token_id, client_id, uid, send_at, state) VALUES (?, ?, 'tok', 'c', ?, ?, 'pending')")
+    .run(alice.id, a1.id, uid, new Date(Date.now() + 60_000).toISOString()).lastInsertRowid);
+  const q1 = ins(1), q2 = ins(2);
+  assert.deepEqual(outbox.cancelQueued(bob.id, q1), { cancelled: false, state: null }, "fremde Mail");
+  assert.deepEqual(outbox.cancelQueued(alice.id, q1, ["anderes-postfach"]), { cancelled: false, state: null }, "Verbindung ohne dieses Postfach");
+  assert.deepEqual(outbox.cancelQueued(alice.id, q1), { cancelled: true, state: "cancelled" });
+  assert.equal(outbox.cancelQueued(alice.id, q1).cancelled, false, "zweimal geht nicht");
+  assert.equal(outbox.claimRow(q1), false, "zur체ckgenommene Mail wird nicht gesendet");
+  assert.equal(outbox.claimRow(q2), true);
+  assert.equal(outbox.claimRow(q2), false, "nur ein Versand pro Eintrag");
+  assert.equal(outbox.cancelQueued(alice.id, q2).cancelled, false, "w채hrend des Sendens nicht mehr zur체cknehmbar");
+});
+
+test("Postausgang: ohne g체ltige Verbindung oder bei 'nur Entwurf' geht nichts raus", async () => {
+  const m = await load();
+  const outbox = await import("../src/mcp/outbox.js");
+  const u = m.createUser("outbox-check", "passwort-outbox-check");
+  const a = account(m, u.id, "outboxcheck");
+  const db = m.getDb();
+  db.prepare("INSERT INTO oauth_clients (client_id, redirect_uris, grant_types, response_types) VALUES ('oc-outbox', '[]', 'authorization_code', 'code')").run();
+  db.prepare("INSERT INTO oauth_tokens (id, access_token, client_id, user_id, account_id, account_ids, scopes, access_token_expires_at) VALUES ('t1', 'outbox-hash-1', 'oc-outbox', ?, ?, ?, 'mail:read mail:send', ?)")
+    .run(u.id, a.id, a.id, new Date(Date.now() + 3600e3).toISOString());
+  const row: any = { id: 0, user_id: u.id, account_id: a.id, token_id: "t1", client_id: "oc", uid: 5 };
+  process.env.ALLOW_SEND = "true";
+  const { config } = await import("../src/config.js");
+  (config as any).allowSend = true;
+  assert.equal(outbox.outboxBlocker(row), null);
+  m.setAccessLevel(u.id, a.id, "draft");
+  assert.match(outbox.outboxBlocker(row)!, /switched off for this mailbox/);
+  m.setAccessLevel(u.id, a.id, "send");
+  db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE id = 't1'").run();
+  assert.match(outbox.outboxBlocker(row)!, /connection was removed/);
+  assert.match(outbox.outboxBlocker({ ...row, token_id: "gibtsnicht" })!, /connection was removed/);
+});

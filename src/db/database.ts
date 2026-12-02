@@ -157,6 +157,36 @@ const MIGRATIONS: ((db: Database.Database) => void)[] = [
       ALTER TABLE oauth_tokens ADD COLUMN all_accounts INTEGER NOT NULL DEFAULT 0;
     `);
   },
+  // 6: outbox for the undo window and scheduled sends, one-time confirmation codes for send_draft.
+  //    Only references are stored (mailbox, draft UID, times), never mail content.
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS send_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        token_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        uid INTEGER NOT NULL,
+        send_at TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'sent', 'failed', 'cancelled')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        finished_at TEXT,
+        info TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_send_queue_due ON send_queue(state, send_at);
+      CREATE INDEX IF NOT EXISTS idx_send_queue_user ON send_queue(user_id, id);
+      CREATE TABLE IF NOT EXISTS send_confirmations (
+        code_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        uid INTEGER NOT NULL,
+        digest TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+  },
 ];
 
 export function getDb(): Database.Database {
@@ -198,6 +228,8 @@ export function cleanupDb(): void {
   db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
   db.prepare("DELETE FROM audit_log WHERE ts < datetime('now', '-90 days')").run();
   db.prepare("DELETE FROM send_ledger WHERE ts < datetime('now', '-2 days')").run();
+  db.prepare("DELETE FROM send_confirmations WHERE expires_at < ? OR used = 1").run(now);
+  db.prepare("DELETE FROM send_queue WHERE state IN ('sent', 'failed', 'cancelled') AND created_at < datetime('now', '-30 days')").run();
   // Dynamic client registrations that never received a token within 7 days (registration spam)
   db.prepare(`
     DELETE FROM oauth_clients

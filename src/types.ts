@@ -85,6 +85,8 @@ export interface TokenContext {
   accountIds: string[];
   scopes: string[];
   clientId: string;
+  /** Id of the OAuth token row (not the token itself); the outbox re-checks it before a queued mail goes out. */
+  tokenId?: string;
 }
 
 /** Parse the stored account list of a code/token (falls back to the single legacy account_id). */

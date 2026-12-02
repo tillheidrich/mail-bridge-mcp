@@ -32,7 +32,7 @@ Three made-up people. Every decision about the project should help at least one 
 
 | Need | Implementation |
 |---|---|
-| Nothing goes out unintentionally | `send_draft` only with `mail:send`, fixed senders, send limit, sending server-wide only with `ALLOW_SEND=true` |
+| Nothing goes out unintentionally | `send_draft` only with `mail:send`, preview and confirmation, 10 s undo window, permissions per mailbox, fixed senders, send limit, sending server-wide only with `ALLOW_SEND=true` |
 | Keep working in their own mail app | Everything runs through IMAP folders. Drafts are normal drafts |
 | Setup without trial and error | Connection test before saving, presets for common providers |
 | Control | Activity log, disconnect with one click, permissions per connection |

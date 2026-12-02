@@ -21,5 +21,9 @@ export function describeTarget(args: any): string | null {
   if (typeof args.destination === "string") parts.push(`to-folder=${args.destination}`);
   if (args.replyTo && typeof args.replyTo === "object") parts.push(`reply-to-uid=${args.replyTo.uid}`);
   if (typeof args.calendar === "string") parts.push(`calendar=${args.calendar}`);
+  if (args.forward && typeof args.forward === "object") parts.push(`forward-uid=${args.forward.uid}`);
+  if (typeof args.queueId === "number") parts.push(`outbox=${args.queueId}`);
+  if (typeof args.confirmToken === "string") parts.push("confirmed");
+  if (typeof args.sendAt === "string") parts.push(`at=${args.sendAt.slice(0, 25)}`);
   return parts.length ? parts.join(" ") : null;
 }

@@ -126,3 +126,37 @@ export function getFromName(userId: string, accountId: string): string | null {
 export function setFromName(userId: string, accountId: string, name: string): void {
   setSetting(userId, `fromname:${accountId}`, name.replace(/[\r\n<>"]/g, "").trim().slice(0, 100));
 }
+
+/**
+ * Send safety (dashboard, per user). Both on by default.
+ * - confirm: send_draft first returns a preview and a one-time code; the mail only goes out when the agent
+ *   calls again with that code after the user said yes. This is a speed bump for the agent, not proof that a
+ *   human confirmed: the server cannot see the chat.
+ * - delay: seconds a confirmed mail waits in the outbox before it goes out; it can be taken back meanwhile
+ *   (cancel_send or the dashboard). 0 = send at once.
+ */
+export const SEND_DELAY_DEFAULT = 10;
+export const SEND_DELAY_MAX = 600;
+
+export function getSendConfirm(userId: string): boolean {
+  return getSetting(userId, "send_confirm") !== "0";
+}
+
+export function getSendDelay(userId: string): number {
+  const raw = getSetting(userId, "send_delay_seconds");
+  const n = raw === null ? SEND_DELAY_DEFAULT : Number(raw);
+  return Number.isInteger(n) && n >= 0 && n <= SEND_DELAY_MAX ? n : SEND_DELAY_DEFAULT;
+}
+
+export { ACCESS_LEVELS, limitScopes, type AccessLevel } from "./mcp/sendRules.js";
+import { ACCESS_LEVELS, type AccessLevel } from "./mcp/sendRules.js";
+
+export function getAccessLevel(userId: string, accountId: string): AccessLevel {
+  const v = getSetting(userId, `access:${accountId}`);
+  return (ACCESS_LEVELS as string[]).includes(v || "") ? (v as AccessLevel) : "send";
+}
+
+export function setAccessLevel(userId: string, accountId: string, level: AccessLevel): void {
+  if (!ACCESS_LEVELS.includes(level)) throw new Error("Unknown access level");
+  setSetting(userId, `access:${accountId}`, level);
+}

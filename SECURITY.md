@@ -50,6 +50,8 @@ A mail can contain text meant to steer an agent. This cannot be prevented reliab
 ## Known limits
 
 - Signatures and draft HTML from agents are stored as given. A manipulated agent could add hidden content or remote images to future drafts. Review the signature in your mail app.
+- "Confirm before sending" is a speed bump, not proof of a human decision: the server cannot see the chat, so an agent that ignores its instructions could pass the code on its own. The code is bound to the exact draft content (SHA-256), valid once and for 15 minutes. The undo window and the per-mailbox permission are enforced by the server.
+- The outbox stores only references (mailbox, draft UID, send time), never mail content. Before a queued mail goes out the server checks again that the connection is not revoked, still has `mail:send`, may use the mailbox, and that the mailbox still allows sending. A mail that was being sent during a restart is marked failed and never retried automatically.
 - The MCP endpoint is stateless (no server-side sessions); every request is authorised by its own bearer token. Heavy parsers (PDF, large attachments) have per-request limits but no global concurrency cap yet.
 - OAuth: refresh tokens rotate, but reuse of an old refresh token does not yet revoke the whole token family, and a reused authorisation code does not revoke tokens issued earlier.
 

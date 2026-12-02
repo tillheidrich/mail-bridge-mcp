@@ -6,6 +6,7 @@ import { escapeHtml } from "../../web/views/escapeHtml.js";
 import { getAccount } from "../../imap/accounts.js";
 import { getImapClient } from "../../imap/client.js";
 import { findSpecialFolder } from "../folders.js";
+import { inlineDataImages } from "../../imap/inlineImages.js";
 import { checkPermission } from "../permissions.js";
 import type { TokenContext } from "../../types.js";
 
@@ -64,7 +65,7 @@ async function collectAttachments(client: any, args: {
     const parsed = await simpleParser(source, { skipImageLinks: true, skipTextToHtml: true });
     const wanted = (args.attachFromMessage.filenames || []).map((s) => s.toLowerCase());
     const picked = (parsed.attachments || [])
-      .filter((a) => a.filename) // inline images without a name are part of the body, not files
+      .filter((a) => a.filename && !(a as any).related) // inline images (logos in signatures) belong to the body, not files
       .filter((a) => wanted.length === 0 || wanted.includes(String(a.filename).toLowerCase()));
     if (picked.length === 0) throw new Error(`No matching attachments in message ${uid}`);
     for (const a of picked) add({ filename: safeName(a.filename), content: a.content, contentType: a.contentType }, false);
@@ -100,6 +101,7 @@ function addresses(list: any[] | undefined): string[] {
 export async function createDraft(ctx: TokenContext, args: {
   to?: string; cc?: string; subject?: string; body: string; html?: string; from?: string; signature?: boolean | string;
   replyTo?: { folder?: string; uid: number }; replyAll?: boolean;
+  forward?: { folder?: string; uid: number; includeAttachments?: boolean };
   attachments?: { filename: string; contentType?: string; base64: string }[];
   attachFromMessage?: { folder?: string; uid: number; filenames?: string[] };
 }) {
@@ -147,6 +149,43 @@ export async function createDraft(ctx: TokenContext, args: {
     }
   }
 
+  // Forward: "Fwd:" subject, the original below the new text, its attachments attached (unless switched off)
+  let forwardedText = "";
+  if (args.forward) {
+    if (args.replyTo) throw new Error("Use either replyTo or forward, not both");
+    const folder = args.forward.folder || "INBOX";
+    let source: Buffer | undefined;
+    const lock = await client.getMailboxLock(folder, { readOnly: true });
+    try {
+      const msg: any = await client.fetchOne(String(args.forward.uid), { uid: true, size: true, source: { maxLength: ATTACHMENT_FETCH_BYTES } } as any, { uid: true });
+      if (!msg) throw new Error(`Message ${args.forward.uid} not found in ${folder}`);
+      if ((msg.size ?? 0) > ATTACHMENT_FETCH_BYTES) throw new Error(`Message ${args.forward.uid} is too large to forward from here`);
+      source = msg.source;
+    } finally {
+      lock.release();
+    }
+    const o = await simpleParser(source || Buffer.alloc(0), { skipImageLinks: true, skipTextToHtml: true });
+    const fmt = (v: any) => (v ? (Array.isArray(v) ? v.map((x: any) => x.text).join(", ") : v.text) : "");
+    if (!subject) {
+      const s0 = String(o.subject || "");
+      subject = /^(fwd?|wg)\s*:/i.test(s0) ? s0 : `Fwd: ${s0}`;
+    }
+    forwardedText = [
+      "---------- Forwarded message ----------",
+      `From: ${fmt(o.from)}`,
+      o.date ? `Date: ${o.date.toUTCString()}` : "",
+      `Subject: ${o.subject || ""}`,
+      `To: ${fmt(o.to)}`,
+      fmt(o.cc) ? `Cc: ${fmt(o.cc)}` : "",
+      "",
+      (o.text || "").trim(),
+    ].filter((l, i) => l !== "" || i === 6).join("\n");
+    if (args.forward.includeAttachments !== false && !args.attachFromMessage) {
+      const hasFiles = (o.attachments || []).some((a) => a.filename && !(a as any).related);
+      if (hasFiles) args = { ...args, attachFromMessage: { folder, uid: args.forward.uid } };
+    }
+  }
+
   if (!to) throw new Error("Recipient missing: pass 'to' or 'replyTo'");
   if (!subject) throw new Error("Subject missing");
 
@@ -172,7 +211,7 @@ export async function createDraft(ctx: TokenContext, args: {
   const files = await collectAttachments(client, args);
 
   // Uniform signature of this mailbox (set with set_signature); plain text gets the usual "-- " separator
-  let text = args.body;
+  let text = forwardedText ? `${args.body}\n\n${forwardedText}` : args.body;
   let html = args.html || undefined;
   if (args.signature !== false) {
     // true/undefined = the default signature of this mailbox, a string = the signature with that name
@@ -184,12 +223,18 @@ export async function createDraft(ctx: TokenContext, args: {
         : `<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5">${escapeHtml(args.body).replace(/\n/g, "<br>")}</div><br>${sig.html}`;
     }
   }
+  if (html && forwardedText && !args.html) {
+    html += `<br><div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#444">${escapeHtml(forwardedText).replace(/\n/g, "<br>")}</div>`;
+  }
+  // Images embedded as data: URLs (logo in an Apple Mail signature) become inline attachments, as Apple Mail does
+  const inline = html ? inlineDataImages(html) : { html, images: [] };
+  html = inline.html;
   const fromName = (getFromName(ctx.userId, ctx.accountId) ?? process.env.DRAFT_FROM_NAME ?? "").trim();
   const raw = await new MailComposer({
     from: fromName ? { name: fromName, address: from } : from,
     to, cc: cc || undefined, subject, text, html,
     inReplyTo, references, date: new Date(),
-    attachments: files.length ? files : undefined,
+    attachments: files.length || inline.images.length ? [...inline.images, ...files] : undefined,
   }).compile().build();
 
   const drafts = await findSpecialFolder(client, "drafts");
@@ -197,7 +242,7 @@ export async function createDraft(ctx: TokenContext, args: {
   const res: any = await client.append(drafts, raw, ["\\Draft", "\\Seen"]);
 
   return {
-    success: true, savedTo: drafts, uid: res?.uid ?? null, from, to, cc: cc || null, subject, threaded: !!inReplyTo,
+    success: true, savedTo: drafts, uid: res?.uid ?? null, from, to, cc: cc || null, subject, threaded: !!inReplyTo, forwarded: !!args.forward,
     attachments: files.map((f) => ({ filename: f.filename, bytes: f.content.length })), sent: false,
   };
 }

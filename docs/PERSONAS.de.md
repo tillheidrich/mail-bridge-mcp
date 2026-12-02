@@ -32,7 +32,7 @@ Drei erfundene Personen. Jede Entscheidung am Projekt sollte mindestens einer vo
 
 | Bedürfnis | Umsetzung |
 |---|---|
-| Nichts geht ungewollt raus | `send_draft` nur mit dem Recht `mail:send`, feste Absender, Sendelimit, Senden serverweit nur mit `ALLOW_SEND=true` |
+| Nichts geht ungewollt raus | `send_draft` nur mit dem Recht `mail:send`, Vorschau mit Bestätigung, 10 Sekunden Rücknahmefrist, Rechte pro Postfach, feste Absender, Sendelimit, Senden serverweit nur mit `ALLOW_SEND=true` |
 | Weiter normal im eigenen Mailprogramm arbeiten | Alles läuft über IMAP-Ordner. Entwürfe sind normale Entwürfe |
 | Einrichtung ohne Fehlversuche | Verbindungstest vor dem Speichern, Vorlagen für deutsche Anbieter |
 | Kontrolle | Eingangsbuch, Trennen per Klick, Rechte je Verbindung |

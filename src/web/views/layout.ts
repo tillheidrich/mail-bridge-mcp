@@ -130,6 +130,7 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--tinte); 
 .inline { display: flex; gap: var(--s2); align-items: center; }
 .inline select { flex: 1; margin: 0; }
 .inline button { margin: 0; white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 .check { display: flex; gap: var(--s3); align-items: flex-start; font-weight: 400; color: var(--ink); margin: var(--s3) 0; cursor: pointer; }
 .check small { display: block; color: var(--ink-3); font-size: 12.5px; }
 .row { display: grid; grid-template-columns: 1fr 120px 140px; gap: var(--s3); }

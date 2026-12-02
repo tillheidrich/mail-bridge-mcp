@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0 (2026-12-02)
+
+- Confirm before sending (on by default): `send_draft` first returns a preview and a one-time code bound to exactly that draft; the mail goes out only on a second call with the code after the user said yes
+- Undo window (default 10 seconds): confirmed mails wait in an outbox and can be taken back with `cancel_send` or in the dashboard; `list_outbox` shows what went out. `sendAt` schedules a mail up to 30 days ahead. Only references are stored, never mail content
+- Both can be changed or switched off in the dashboard under “Sending”
+- Permissions per mailbox: read only, read and organise, up to drafts, or everything including sending. The stricter of mailbox and connection wins; `list_accounts` shows it
+- `get_thread`: the whole conversation from the mail's folder, inbox and Sent, oldest first, quoted repeats cut
+- `create_draft` forwards a mail (`forward`): “Fwd:” subject, the original below, its attachments attached
+- Images embedded as data: URLs (logos in Apple Mail signatures) become inline attachments, so Gmail and Outlook show them
+
 ## 2.3.1 (2026-12-02)
 
 - The MCP endpoint is now stateless: every request carries its own token and gets its own server instance. A restart or update of the bridge no longer ends agent connections with "session expired"; an old `Mcp-Session-Id` header is ignored

@@ -78,7 +78,9 @@ export function deleteAccount(id: string, userId: string): boolean {
     db.prepare(`UPDATE oauth_tokens SET revoked = 1 WHERE all_accounts = 0 AND ${listed}`).run(id, id);
     db.prepare("DELETE FROM imap_accounts WHERE id = ? AND user_id = ?").run(id, userId);
     // Per-mailbox settings (signature, aliases, sender name) go with the mailbox
-    db.prepare("DELETE FROM user_settings WHERE user_id = ? AND key IN (?, ?, ?, ?)").run(userId, `signature:${id}`, `signatures:${id}`, `aliases:${id}`, `fromname:${id}`);
+    db.prepare("DELETE FROM user_settings WHERE user_id = ? AND key IN (?, ?, ?, ?, ?)").run(userId, `signature:${id}`, `signatures:${id}`, `aliases:${id}`, `fromname:${id}`, `access:${id}`);
+    // Mails waiting in the outbox of this mailbox do not go out any more
+    db.prepare("UPDATE send_queue SET state = 'cancelled', finished_at = datetime('now'), info = 'mailbox removed' WHERE account_id = ? AND state = 'pending'").run(id);
     return true;
   })();
 }

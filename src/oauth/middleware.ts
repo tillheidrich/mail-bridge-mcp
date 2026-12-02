@@ -42,6 +42,7 @@ export function bearerAuth(req: Request, res: Response, next: NextFunction) {
     // Fail closed: without ALLOW_SEND no token can send, whatever it was granted earlier
     scopes: token.scopes.split(" ").filter((s) => s !== "mail:send" || config.allowSend),
     clientId: token.client_id,
+    tokenId: token.id,
   };
 
   next();

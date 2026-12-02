@@ -14,6 +14,9 @@ Technisch ist es ein Remote-[MCP](https://modelcontextprotocol.io/)-Server mit e
 - **Entwürfe.** Antworten mit richtigem Betreff und Threading, Anhänge (hochgeladen oder aus einer anderen Mail), HTML-Mails und eine Signatur pro Postfach. Entwürfe sind normale Entwürfe und in jedem Mailprogramm sichtbar.
 - **Alias-Adressen.** Antworten gehen von der Adresse, an die die Mail kam, wenn diese Adresse beim Postfach als Alias eingetragen ist.
 - **Senden mit Grenze.** `send_draft` verschickt nur Nachrichten, die im Entwurfsordner liegen und als Entwurf markiert sind. Das Tageslimit stellst du im Dashboard ein (0 heißt unbegrenzt). Senden ist serverweit aus, bis du `ALLOW_SEND=true` setzt.
+- **Bestätigen, zurücknehmen, planen.** Standardmäßig liefert `send_draft` zuerst eine Vorschau und einen Einmal-Code. Raus geht die Mail erst, wenn der Agent nach deinem Ja mit diesem Code erneut aufruft. Danach wartet sie 10 Sekunden im Postausgang und lässt sich zurücknehmen (`cancel_send` oder im Dashboard). Mit `sendAt` planst du eine Mail bis 30 Tage im Voraus. Beides lässt sich im Dashboard ändern oder abschalten.
+- **Rechte pro Postfach.** Je Postfach legst du fest, was Agenten dürfen: nur lesen, lesen und sortieren, bis Entwurf oder alles inklusive Senden. Es gilt das Strengere von Postfach und Verbindung.
+- **Verläufe und Weiterleiten.** `get_thread` liest ein ganzes Gespräch aus Posteingang und Gesendet, älteste Mail zuerst, ohne die zitierten Wiederholungen. `create_draft` leitet eine Mail mit ihren Anhängen weiter. Logos, die in Signaturen eingebettet sind (so speichert Apple Mail sie), gehen als Inline-Bild raus, damit Gmail und Outlook sie zeigen.
 - **Newsletter abbestellen.** Über den `List-Unsubscribe`-Kopf der Mail: Ein-Klick nach RFC 8058 oder eine Abmeldemail als Entwurf.
 - **Kalender.** Termine lesen und anlegen über CalDAV (getestet mit iCloud). Löschen geht nicht.
 - **Übersicht für den Morgen.** `triage_overview` zeigt ungelesene und unbeantwortete Mails über alle Postfächer.
@@ -65,6 +68,8 @@ Beim ersten Verbinden öffnet sich die Brücke im Browser. Dort wählst du die P
 | `cal:write` | Termine anlegen |
 
 Ein Agent bekommt nur die Werkzeuge angezeigt, für die er ein Recht hat. Die Postfächer einer Verbindung änderst du später im Dashboard, oder du wählst „Alle Postfächer, auch künftige“. Dann musst du für neue Postfächer nicht neu verbinden. Vorschlag für Arbeitsregeln: [skills/mail-assistent.de.md](skills/mail-assistent.de.md).
+
+Werkzeuge: `list_accounts`, `list_folders`, `list_messages`, `read_message`, `get_thread`, `read_attachment`, `search_messages`, `triage_overview`, `move_message`, `flag_message`, `unsubscribe`, `create_draft`, `send_draft`, `cancel_send`, `list_outbox`, `get_signature`, `set_signature`, `list_calendars`, `list_events`, `create_event`.
 
 ## Anbieter
 

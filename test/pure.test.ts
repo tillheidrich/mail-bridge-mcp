@@ -124,3 +124,52 @@ test("Signatur aus gesendeten Mails erkennen", async () => {
   assert.equal(guessSignature(["nur eine Mail\nGruß"]), null);
   assert.equal(guessSignature(["a\nb", "c\nd", "e\nf"]), null);
 });
+
+test("Thread: IDs aus References, In-Reply-To und eigener Message-ID", async () => {
+  const { threadIds } = await import("../src/imap/threadText.js");
+  const r = threadIds("<c@x>", "<b@x>", "<a@x> <b@x>");
+  assert.deepEqual(r.ids, ["<a@x>", "<b@x>", "<c@x>"]);
+  assert.equal(r.root, "<a@x>");
+  assert.equal(threadIds(null, null, null).root, null);
+});
+
+test("Thread: Zitate werden abgeschnitten, ohne Zitat bleibt der Text", async () => {
+  const { stripQuoted } = await import("../src/imap/threadText.js");
+  assert.equal(stripQuoted("Passt, danke!\n\nAm 02.12.2026 um 10:00 schrieb Max <max@x.de>:\n> Geht Freitag?"), "Passt, danke!");
+  assert.equal(stripQuoted("Ok\n\nOn Tue, Dec 1, 2026 at 9:00 AM Anna <a@x.com> wrote:\n> hi"), "Ok");
+  assert.equal(stripQuoted("Siehe unten\n\nVon: Max Muster\nGesendet: Dienstag\nAn: Till\nBetreff: X\n\nalter Text"), "Siehe unten");
+  assert.equal(stripQuoted("Zeile 1\n> zitiert\nZeile 2"), "Zeile 1\nZeile 2");
+  assert.equal(stripQuoted("> nur Zitat"), "> nur Zitat");
+  assert.equal(stripQuoted("Von: jemand, der das schreibt\nNormaler Text"), "Von: jemand, der das schreibt\nNormaler Text");
+});
+
+test("Signatur-Bilder (data:) werden zu Inline-Anhängen", async () => {
+  const { inlineDataImages } = await import("../src/imap/inlineImages.js");
+  const png = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
+  const r = inlineDataImages(`<p>Hi</p><img src="data:image/png;base64,${png}" alt="Logo"><img src='data:image/png;base64,${png}'>`);
+  assert.equal(r.images.length, 1);
+  assert.match(r.html, /src="cid:img1\.[0-9a-f]+@mail-bridge"/);
+  assert.equal((r.html.match(/cid:/g) || []).length, 2);
+  assert.ok(!r.html.includes("data:image"));
+  assert.equal(r.images[0].contentType, "image/png");
+  const svg = inlineDataImages(`<img src="data:image/svg+xml;base64,PHN2Zz4=">`);
+  assert.equal(svg.images.length, 0, "SVG bleibt, wie es ist (kein Skript-Träger als Anhang)");
+});
+
+test("Rechte pro Postfach engen die Verbindung ein, Kalender bleibt", async () => {
+  const { limitScopes } = await import("../src/mcp/sendRules.js");
+  const all = ["mail:folders", "mail:read", "mail:search", "mail:modify", "mail:draft", "mail:send", "cal:read"];
+  assert.deepEqual(limitScopes(all, "read"), ["mail:folders", "mail:read", "mail:search", "cal:read"]);
+  assert.deepEqual(limitScopes(all, "draft"), ["mail:folders", "mail:read", "mail:search", "mail:modify", "mail:draft", "cal:read"]);
+  assert.deepEqual(limitScopes(["mail:read"], "send"), ["mail:read"], "das Postfach erweitert nie die Rechte der Verbindung");
+});
+
+test("Senden später: Zeitpunkt wird geprüft", async () => {
+  const { parseSendAt } = await import("../src/mcp/sendRules.js");
+  const now = Date.parse("2026-12-02T20:00:00Z");
+  assert.equal(parseSendAt(undefined, now), undefined);
+  assert.equal(parseSendAt("2026-12-03T08:00:00+01:00", now), Date.parse("2026-12-03T07:00:00Z"));
+  assert.throws(() => parseSendAt("morgen früh", now), /valid/);
+  assert.throws(() => parseSendAt("2026-12-01T08:00:00Z", now), /past/);
+  assert.throws(() => parseSendAt("2027-02-01T08:00:00Z", now), /30 days/);
+});
