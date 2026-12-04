@@ -5,7 +5,7 @@ import type { TokenContext } from "../../types.js";
 
 export async function searchMessages(ctx: TokenContext, args: {
   folder?: string; query?: string; from?: string; to?: string;
-  since?: string; before?: string; unseen?: boolean; limit?: number; includeBody?: boolean;
+  since?: string; before?: string; unseen?: boolean; limit?: number; includeBody?: boolean; cursor?: number;
 }) {
   checkPermission(ctx.scopes, "mail:search");
   const client = await getImapClient(ctx.accountId);
@@ -24,10 +24,12 @@ export async function searchMessages(ctx: TokenContext, args: {
     if (args.unseen) criteria.seen = false;
 
     const result = await client.search(Object.keys(criteria).length > 0 ? criteria : { all: true }, { uid: true });
-    const uids = Array.isArray(result) ? result : [];
+    const all = (Array.isArray(result) ? result : []).sort((a, b) => a - b);
+    // Cursor: continue below the smallest UID of the previous page (stable while mail is moved away)
+    const uids = args.cursor ? all.filter((u) => u < args.cursor!) : all;
     const selected = uids.slice(-limit);
     if (selected.length === 0) {
-      return { messages: [], total: 0 };
+      return { messages: [], total: all.length, remaining: 0 };
     }
 
     const raw: any[] = [];
@@ -37,7 +39,8 @@ export async function searchMessages(ctx: TokenContext, args: {
     raw.sort((a, b) => b.uid - a.uid);
     const messages = [];
     for (const msg of raw) messages.push(await summarize(msg, includeBody));
-    return { messages, total: uids.length, returned: messages.length };
+    const remaining = uids.length - selected.length;
+    return { messages, total: all.length, returned: messages.length, remaining, nextCursor: remaining > 0 ? selected[0] : null };
   } finally {
     lock.release();
   }

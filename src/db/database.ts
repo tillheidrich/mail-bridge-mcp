@@ -187,6 +187,66 @@ const MIGRATIONS: ((db: Database.Database) => void)[] = [
       );
     `);
   },
+  // 7: bulk actions. A plan is the exact, previewed set of UIDs; a job carries it out in chunks and
+  //    records per message what happened (old/new UID, flags before), so it can be undone. Metadata only.
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS bulk_plans (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        uidvalidity TEXT NOT NULL,
+        snapshot_max_uid INTEGER NOT NULL,
+        match_json TEXT NOT NULL,
+        actions_json TEXT NOT NULL,
+        dest TEXT,
+        uids_json TEXT NOT NULL,
+        matched INTEGER NOT NULL,
+        eligible INTEGER NOT NULL,
+        protected INTEGER NOT NULL,
+        expires_at TEXT NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS bulk_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        token_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('apply', 'undo')),
+        plan_id TEXT,
+        undo_of INTEGER,
+        source TEXT NOT NULL,
+        dest TEXT,
+        uidvalidity TEXT NOT NULL,
+        dest_uidvalidity TEXT,
+        actions_json TEXT NOT NULL,
+        uids_json TEXT NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        total INTEGER NOT NULL,
+        ok INTEGER NOT NULL DEFAULT 0,
+        skipped INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'running', 'paused', 'done', 'failed', 'cancelled')),
+        error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_bulk_jobs_state ON bulk_jobs(state, id);
+      CREATE INDEX IF NOT EXISTS idx_bulk_jobs_user ON bulk_jobs(user_id, id);
+      CREATE TABLE IF NOT EXISTS bulk_job_items (
+        job_id INTEGER NOT NULL,
+        uid INTEGER NOT NULL,
+        new_uid INTEGER,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'ok', 'skipped', 'failed')),
+        was_seen INTEGER,
+        info TEXT,
+        PRIMARY KEY (job_id, uid)
+      );
+    `);
+  },
 ];
 
 export function getDb(): Database.Database {
@@ -229,6 +289,7 @@ export function cleanupDb(): void {
   db.prepare("DELETE FROM audit_log WHERE ts < datetime('now', '-90 days')").run();
   db.prepare("DELETE FROM send_ledger WHERE ts < datetime('now', '-2 days')").run();
   db.prepare("DELETE FROM send_confirmations WHERE expires_at < ? OR used = 1").run(now);
+  db.prepare("DELETE FROM bulk_plans WHERE expires_at < ?").run(now);
   db.prepare("DELETE FROM send_queue WHERE state IN ('sent', 'failed', 'cancelled') AND created_at < datetime('now', '-30 days')").run();
   // Dynamic client registrations that never received a token within 7 days (registration spam)
   db.prepare(`

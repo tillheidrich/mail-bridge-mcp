@@ -19,6 +19,7 @@ import { rateLimit } from "./web/rateLimit.js";
 import { createMcpServer } from "./mcp/server.js";
 import { closeAllConnections } from "./imap/client.js";
 import { startOutbox, stopOutbox } from "./mcp/outbox.js";
+import { startJobs, stopJobs } from "./mcp/bulk.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
 import "./types.js";
@@ -161,6 +162,7 @@ const httpServer = app.listen(config.port, () => {
   if (config.allowSignup) console.log("Self-service sign-up is ENABLED (ALLOW_SIGNUP).");
 });
 startOutbox();
+startJobs();
 
 // Graceful shutdown (docker stop / update)
 let shuttingDown = false;
@@ -170,6 +172,7 @@ async function shutdown(signal: string) {
   console.log(`${signal} received, shutting down...`);
   httpServer.close();
   stopOutbox();
+  stopJobs();
   await closeAllConnections().catch(() => {});
   closeDb();
   process.exit(0);

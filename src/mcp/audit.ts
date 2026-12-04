@@ -23,6 +23,10 @@ export function describeTarget(args: any): string | null {
   if (typeof args.calendar === "string") parts.push(`calendar=${args.calendar}`);
   if (args.forward && typeof args.forward === "object") parts.push(`forward-uid=${args.forward.uid}`);
   if (typeof args.queueId === "number") parts.push(`outbox=${args.queueId}`);
+  if (typeof args.planId === "string") parts.push(`plan=${args.planId.slice(0, 8)}`);
+  if (typeof args.jobId === "number") parts.push(`job=${args.jobId}`);
+  if (typeof args.action === "string") parts.push(`action=${args.action}`);
+  if (typeof args.path === "string") parts.push(`path=${args.path.slice(0, 80)}`);
   if (typeof args.confirmToken === "string") parts.push("confirmed");
   if (typeof args.sendAt === "string") parts.push(`at=${args.sendAt.slice(0, 25)}`);
   return parts.length ? parts.join(" ") : null;

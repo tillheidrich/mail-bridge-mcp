@@ -18,6 +18,8 @@ import { sendDraft } from "./tools/sendDraft.js";
 import { listCalendarsTool, listEventsTool, createEventTool } from "./tools/calendar.js";
 import { getSignatureTool, setSignatureTool } from "./tools/signature.js";
 import { getThread } from "./tools/getThread.js";
+import { mailboxInventory, createFolder } from "./tools/inventory.js";
+import { previewBulkAction, applyBulkAction, getJob, listJobs, controlJob, undoJob, PLAN_MAX } from "./bulk.js";
 import { cancelQueued, listOutbox } from "./outbox.js";
 import { getAccessLevel, limitScopes, getSendConfirm, getSendDelay } from "../settings.js";
 import { getAccount } from "../imap/accounts.js";
@@ -152,7 +154,8 @@ export function createMcpServer(getCtx: () => TokenContext): McpServer {
 
   if (can("mail:search")) server.tool(
     "search_messages",
-    "Search email messages by text, sender, recipient, date or unread state (newest first). Use includeBody=true to get text previews inline.",
+    "Search email messages by text, sender, recipient, date or unread state (newest first). Use includeBody=true to get text previews inline. " +
+      "For more than 50 hits pass nextCursor as cursor. To change many mails at once, use preview_bulk_action instead of single calls.",
     {
       account,
       folder: folder.optional().default("INBOX").describe("Mailbox folder path"),
@@ -164,9 +167,106 @@ export function createMcpServer(getCtx: () => TokenContext): McpServer {
       unseen: z.boolean().optional().describe("Only unread messages"),
       limit: z.number().int().min(1).max(50).optional().default(20).describe("Max results (max 50)"),
       includeBody: z.boolean().optional().default(false).describe("Include a decoded text preview (up to 2000 chars each)"),
+      cursor: z.number().int().positive().optional().describe("nextCursor of the previous result, to page through all hits"),
     },
     { title: "Search messages", readOnlyHint: true, openWorldHint: false },
     tool("search_messages", getCtx, searchMessages),
+  );
+
+  if (can("mail:folders")) server.tool(
+    "mailbox_inventory",
+    "Read-only overview of a mailbox: every folder with message and unread counts, IMAP capabilities, warnings (e.g. folders inside Trash). " +
+      "With topSendersFolder also the most frequent senders among the newest messages there. Changes nothing.",
+    {
+      account,
+      topSendersFolder: folder.optional().describe("e.g. INBOX: count senders among its newest messages"),
+      sampleSize: z.number().int().min(50).max(5000).optional().default(1000).describe("How many of the newest messages to count"),
+    },
+    { title: "Mailbox inventory", readOnlyHint: true, openWorldHint: false },
+    tool("mailbox_inventory", getCtx, mailboxInventory),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "create_folder",
+    "Create a mail folder on the server (Apple Mail and other apps then show it). Does nothing if it exists. Not inside Trash or Spam. Use the account's separator for subfolders (see list_folders).",
+    { account, path: z.string().min(1).max(200).describe("Folder path, e.g. 'Belege' or 'Archiv/Status'") },
+    { title: "Create folder", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    tool("create_folder", getCtx, createFolder),
+  );
+
+  const bulkMatch = z.object({
+    fromExact: z.string().max(320).optional().describe("Exact sender address"),
+    fromContains: z.string().max(200).optional().describe("Sender address or name contains"),
+    toContains: z.string().max(200).optional(),
+    subjectAll: z.array(z.string().max(200)).max(10).optional().describe("Subject contains all of these"),
+    subjectAny: z.array(z.string().max(200)).max(20).optional().describe("Subject contains at least one of these"),
+    subjectNone: z.array(z.string().max(200)).max(20).optional().describe("Subject contains none of these"),
+    since: isoDate.optional(),
+    before: isoDate.optional(),
+    seen: z.boolean().optional().describe("true: only read mail, false: only unread mail"),
+  });
+
+  if (can("mail:modify")) server.tool(
+    "preview_bulk_action",
+    "Dry run for changing MANY mails at once (mark as read and/or move, e.g. to the Archive). Changes nothing: returns how many match, how many are protected " +
+      "(starred, drafts, anything that looks like an invoice or contract is never touched), a sample and a planId. " +
+      "Show the result to the user; after their OK call apply_bulk_action with the planId. A match needs a sender or subject condition. " +
+      `Up to ${PLAN_MAX} mails per plan; with 'limit' you can start with a small pilot.`,
+    {
+      account,
+      folder: folder.optional().default("INBOX").describe("Source folder"),
+      match: bulkMatch,
+      actions: z.object({
+        markRead: z.boolean().optional().describe("Mark as read"),
+        moveTo: z.string().max(500).optional().describe("'archive' for the account's Archive folder, or a folder path"),
+      }),
+      limit: z.number().int().min(1).max(PLAN_MAX).optional().default(5000).describe("At most this many mails in the plan (e.g. 20 for a pilot)"),
+      order: z.enum(["oldest", "newest"]).optional().default("oldest").describe("Which ones first when the limit applies"),
+    },
+    { title: "Preview bulk action", readOnlyHint: true, openWorldHint: false },
+    tool("preview_bulk_action", getCtx, previewBulkAction),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "apply_bulk_action",
+    "Start a previewed bulk action (planId from preview_bulk_action) as a background job. Only the previewed mails are changed, never ones that arrived later. " +
+      "Only after the user agreed to the preview. Nothing is deleted; undo_job takes it back.",
+    { planId: z.string().min(10).max(40) },
+    { title: "Start bulk action", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    tool("apply_bulk_action", getCtx, async (ctx, a: { planId: string }) => applyBulkAction(ctx, a), false, false),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "list_jobs",
+    "Bulk jobs of this connection's mailboxes with progress and state.",
+    {},
+    { title: "List jobs", readOnlyHint: true, openWorldHint: false },
+    tool("list_jobs", getCtx, async (ctx) => listJobs(ctx), false, false),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "get_job",
+    "Progress and result of one bulk job; problems=true lists skipped and failed mails (UIDs and reason).",
+    { jobId: z.number().int().positive(), problems: z.boolean().optional().default(false) },
+    { title: "Job status", readOnlyHint: true, openWorldHint: false },
+    tool("get_job", getCtx, async (ctx, a: { jobId: number; problems?: boolean }) => getJob(ctx, a), false, false),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "control_job",
+    "Pause, resume or cancel a bulk job. Resume also continues a job that stopped on an error, from its checkpoint. Cancel stops it; what was already done stays (undo_job takes it back).",
+    { jobId: z.number().int().positive(), action: z.enum(["pause", "resume", "cancel"]) },
+    { title: "Control job", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    tool("control_job", getCtx, async (ctx, a: { jobId: number; action: "pause" | "resume" | "cancel" }) => controlJob(ctx, a), false, false),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "undo_job",
+    "Take a bulk job back: moves its mails back and marks unread again what was unread before. Mails the user moved or changed since are left alone. " +
+      "dryRun=true shows what would happen.",
+    { jobId: z.number().int().positive(), dryRun: z.boolean().optional().default(true) },
+    { title: "Undo job", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    tool("undo_job", getCtx, async (ctx, a: { jobId: number; dryRun?: boolean }) => undoJob(ctx, a), false, false),
   );
 
   if (can("mail:modify")) server.tool(

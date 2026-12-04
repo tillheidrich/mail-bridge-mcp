@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0 (2026-12-04)
+
+- Bulk actions: `preview_bulk_action` (dry run with exact count, protected mails, sample and a plan) and `apply_bulk_action` (one approval, then a background job). Actions: mark as read and/or move. Nothing is deleted; Trash, Spam and Drafts are not allowed as targets
+- Protection always wins: starred mails, drafts and anything whose subject looks like an invoice, credit note or contract are never touched; a mail starred while the job runs is skipped
+- Jobs work in chunks of 200, keep a checkpoint and continue after a restart; `list_jobs`, `get_job`, `control_job` (pause, resume, cancel), dashboard card with the same buttons
+- `undo_job` moves the mails back and marks unread again what was unread before; mails the user moved since are left alone
+- A plan is bound to folder and UIDVALIDITY and never picks up mail that arrived after the preview; every chunk re-checks connection, mailbox permission and UIDVALIDITY
+- `mailbox_inventory`: folders with counts, IMAP capabilities, top senders, warning for folders inside Trash
+- `create_folder`; `search_messages` pages through all hits with `cursor`
+- Kill switch: `DISABLE_BULK_JOBS=true` stops all bulk jobs
+
 ## 2.4.0 (2026-12-02)
 
 - Confirm before sending (on by default): `send_draft` first returns a preview and a one-time code bound to exactly that draft; the mail goes out only on a second call with the code after the user said yes

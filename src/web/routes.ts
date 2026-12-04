@@ -19,6 +19,7 @@ import { csrfField, verifyCsrf } from "./csrf.js";
 import { rateLimit } from "./rateLimit.js";
 import { sentLast24h } from "../mcp/sendBudget.js";
 import { listOutbox, cancelQueued } from "../mcp/outbox.js";
+import { listJobsForUser, controlJobById } from "../mcp/bulk.js";
 import { portAllowed, IMAP_PORTS, SMTP_PORTS } from "../imap/hostCheck.js";
 import { langOf, tr, setLangCookie, locale, type Lang, type T } from "./i18n.js";
 import type { ImapAccount } from "../types.js";
@@ -120,6 +121,16 @@ const TOOL_LABEL: Record<string, [string, string]> = {
   cancel_send: ["Senden zurückgenommen", "Send taken back"],
   list_outbox: ["Postausgang gelesen", "Read outbox"],
   get_thread: ["Verlauf gelesen", "Read conversation"],
+  mailbox_inventory: ["Inventur gelesen", "Read inventory"],
+  create_folder: ["Ordner angelegt", "Created folder"],
+  preview_bulk_action: ["Massenaktion geprüft", "Previewed bulk action"],
+  apply_bulk_action: ["Massenaktion gestartet", "Started bulk action"],
+  list_jobs: ["Jobs gelesen", "Read jobs"],
+  get_job: ["Job gelesen", "Read job"],
+  control_job: ["Job gesteuert", "Controlled job"],
+  undo_job: ["Rücknahme angestoßen", "Undo requested"],
+  bulk_job_run: ["Massenaktion ausgeführt", "Bulk action ran"],
+  bulk_undo_run: ["Rücknahme ausgeführt", "Undo ran"],
   triage_overview: ["Übersicht erstellt", "Built overview"],
   get_signature: ["Signatur gelesen", "Read signature"],
   set_signature: ["Signatur gespeichert", "Saved signature"],
@@ -276,6 +287,11 @@ router.get("/dashboard", requireLogin, (req, res) => {
   const sendConfirm = getSendConfirm(user.id);
   const sendDelay = getSendDelay(user.id);
   const outbox = listOutbox(user.id, undefined, 15);
+  const jobs = listJobsForUser(user.id, 10);
+  const JOBSTATE: Record<string, [string, string]> = {
+    pending: ["wartet", "waiting"], running: ["läuft", "running"], paused: ["angehalten", "paused"],
+    done: ["fertig", "done"], failed: ["abgebrochen (Fehler)", "stopped (error)"], cancelled: ["abgebrochen", "cancelled"],
+  };
   const labelOf = new Map(accounts.map((a) => [a.id, a.label]));
   const STATE: Record<string, [string, string]> = {
     pending: ["wartet", "waiting"], sending: ["wird gesendet", "sending"], sent: ["gesendet", "sent"],
@@ -288,6 +304,23 @@ router.get("/dashboard", requireLogin, (req, res) => {
       <td>${o.state === "sent" ? `<span class="tag-ok">${escapeHtml(pick(lang, STATE[o.state], o.state))}</span>` : o.state === "failed" ? `<span class="tag-err">${escapeHtml(pick(lang, STATE[o.state], o.state))}</span>` : escapeHtml(pick(lang, STATE[o.state], o.state))}<span class="sub">${escapeHtml(o.state === "failed" ? o.info || "" : "")}</span></td>
       <td class="actions">${o.state === "pending" ? `<form method="POST" action="/outbox/${o.id}/cancel">${csrf}<button class="btn-danger btn-sm">${t("Zurücknehmen", "Take back")}</button></form>` : ""}</td>
     </tr>`).join("");
+  const jobRows = jobs.map((j: any) => {
+    const acts = JSON.parse(j.actions_json || "{}");
+    const what = j.kind === "undo" ? t(`Rücknahme von Job ${j.undo_of}`, `Undo of job ${j.undo_of}`)
+      : [acts.markRead ? t("gelesen", "read") : "", j.dest ? `→ ${j.dest}` : ""].filter(Boolean).join(" ");
+    const buttons = ["pending", "running"].includes(j.state)
+      ? `<form method="POST" action="/jobs/${j.id}/pause">${csrf}<button class="btn-quiet btn-sm">${t("Anhalten", "Pause")}</button></form>`
+      : (j.state === "paused" || (j.state === "failed" && j.kind === "apply")) ? `<form method="POST" action="/jobs/${j.id}/resume">${csrf}<button class="btn-quiet btn-sm">${t("Fortsetzen", "Resume")}</button></form>` : "";
+    const cancel = ["pending", "running", "paused"].includes(j.state)
+      ? `<form method="POST" action="/jobs/${j.id}/cancel">${csrf}<button class="btn-danger btn-sm">${t("Abbrechen", "Cancel")}</button></form>` : "";
+    return `
+    <tr>
+      <td><span class="time">#${j.id} · ${fmtTime(lang, j.created_at)}</span></td>
+      <td>${escapeHtml(labelOf.get(j.account_id) || "")}<span class="sub">${escapeHtml(j.source)} ${escapeHtml(what)}</span></td>
+      <td>${escapeHtml(pick(lang, JOBSTATE[j.state], j.state))}<span class="sub">${j.position}/${j.total} · ${t("ok", "ok")} ${j.ok} · ${t("übersprungen", "skipped")} ${j.skipped}${j.error ? " · " + escapeHtml(j.error) : ""}</span></td>
+      <td class="actions">${buttons}${cancel}</td>
+    </tr>`;
+  }).join("");
   const mcpUrl = `${config.baseUrl}/mcp`;
 
   const testMsg = typeof req.query.test === "string" ? String(req.query.test).slice(0, 600) : "";
@@ -412,6 +445,16 @@ router.get("/dashboard", requireLogin, (req, res) => {
         </form>
       </section>
     </div>
+
+    ${jobs.length ? `<section class="card" aria-labelledby="jobs-h">
+      <div class="section-head">
+        <h2 id="jobs-h">${t("Massenaktionen", "Bulk actions")}</h2>
+        <p>${t("Jobs, die Agenten nach deiner Freigabe gestartet haben. Gelöscht wird nichts; eine Rücknahme startet der Agent mit undo_job.", "Jobs agents started after your approval. Nothing is deleted; agents undo with undo_job.")}</p>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th>Job</th><th>${t("Postfach", "Mailbox")}</th><th>${t("Stand", "State")}</th><th></th></tr></thead>
+        <tbody>${jobRows}</tbody></table></div>
+    </section>` : ""}
 
     ${outbox.length ? `<section class="card" aria-labelledby="out-h">
       <div class="section-head">
@@ -825,6 +868,21 @@ router.post("/settings", requireLogin, verifyCsrf, (req, res) => {
     confirm ? t("Senden mit Bestätigung.", "Sending with confirmation.") : t("Senden ohne Bestätigung.", "Sending without confirmation."),
     d ? t(`Rücknahmefrist ${d} Sekunden.`, `Undo window ${d} seconds.`) : t("Keine Rücknahmefrist.", "No undo window."),
   ].join(" ");
+  res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(msg)}`);
+});
+
+router.post("/jobs/:id/:action", requireLogin, verifyCsrf, (req, res) => {
+  const { t } = i18n(req);
+  const id = Number(req.params.id);
+  const action = String(req.params.action);
+  if (!Number.isInteger(id) || !["pause", "resume", "cancel"].includes(action)) return res.redirect("/dashboard");
+  let msg: string;
+  try {
+    const r = controlJobById(req.session.userId!, id, action as "pause" | "resume" | "cancel");
+    msg = r.changed ? t(`Job ${id}: ${action === "pause" ? "angehalten" : action === "resume" ? "läuft weiter" : "abgebrochen"}.`, `Job ${id}: ${action === "pause" ? "paused" : action === "resume" ? "resumed" : "cancelled"}.`) : t("Nichts geändert.", "Nothing changed.");
+  } catch {
+    msg = t("Job nicht gefunden.", "Job not found.");
+  }
   res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(msg)}`);
 });
 

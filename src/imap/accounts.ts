@@ -81,6 +81,8 @@ export function deleteAccount(id: string, userId: string): boolean {
     db.prepare("DELETE FROM user_settings WHERE user_id = ? AND key IN (?, ?, ?, ?, ?)").run(userId, `signature:${id}`, `signatures:${id}`, `aliases:${id}`, `fromname:${id}`, `access:${id}`);
     // Mails waiting in the outbox of this mailbox do not go out any more
     db.prepare("UPDATE send_queue SET state = 'cancelled', finished_at = datetime('now'), info = 'mailbox removed' WHERE account_id = ? AND state = 'pending'").run(id);
+    db.prepare("UPDATE bulk_jobs SET state = 'cancelled', error = 'mailbox removed' WHERE account_id = ? AND state IN ('pending', 'running', 'paused')").run(id);
+    db.prepare("DELETE FROM bulk_plans WHERE account_id = ?").run(id);
     return true;
   })();
 }
