@@ -6,6 +6,30 @@ Mail Bridge connects your email mailboxes and your calendar to Claude, ChatGPT a
 
 It is a remote [MCP](https://modelcontextprotocol.io/) server with its own OAuth 2.1 authorisation server and a web dashboard. The dashboard is available in English and German.
 
+## Why a self-hosted bridge?
+
+Most people who let an AI work in their inbox do it one of two ways: they give a hosted service full access, or they run a small local mail MCP server with the mailbox password in a config file. Mail Bridge is the middle way for people who want the help without handing over the keys.
+
+```mermaid
+flowchart LR
+  A["Claude · ChatGPT · other agents"] -- "OAuth token per agent,<br/>own permissions" --> B["Mail Bridge<br/>(your server)"]
+  B -- "IMAP / SMTP / CalDAV<br/>live, nothing stored" --> C["Your mailboxes<br/>(Strato, IONOS, iCloud, ...)"]
+  D["You, in the dashboard"] -- "approve, activate,<br/>undo, revoke" --> B
+```
+
+| Question | How Mail Bridge handles it |
+|---|---|
+| Where is my mailbox password? | Encrypted (AES-256-GCM) on your own server, entered once in the dashboard. Agents never see it. |
+| Can the AI read everything? | Only the mailboxes you pick per connection, with a level per mailbox: read, organise, drafts or send. |
+| What if a mail contains hidden instructions (prompt injection)? | It cannot be ruled out inside the model. So the risky steps are limited outside it: sending needs your confirmation and can be undone for 10 seconds, there is a daily limit, nothing is deleted for good, bulk actions and rules need your approval, and the server never fetches addresses an agent passes in (its only other web request is a one-click unsubscribe to the address in the mail's List-Unsubscribe header). |
+| Is my mail stored somewhere new? | No. Mail is fetched live and dropped after the answer. Only small metadata is kept (activity log, receipt key data). |
+| Do I have to move to Outlook or Gmail? | No. Any IMAP/SMTP mailbox works; IMAP is still the common standard for reading mail from classic hosts. |
+| Why MCP? | One server works with Claude, ChatGPT and other MCP clients at the same time, from desktop, web and phone, without a plugin per app. |
+| Calendar too? | Yes, read and create events via CalDAV (tested with iCloud). |
+| GDPR? | The bridge keeps data on your server, but whatever an agent reads is processed by the AI provider you connect. For mail with other people's personal data you need a data processing agreement with that provider (business or team plans) or a local model. The bridge cannot solve that part for you. |
+
+If you would rather start smaller: give the bridge only one extra mailbox that receives forwards of what the AI should see (invoices, contact form requests). Everything above still applies.
+
 ## Features
 
 - **Several mailboxes per connection.** An agent sees exactly the mailboxes you select when you connect it.

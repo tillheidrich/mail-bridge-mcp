@@ -6,6 +6,30 @@ Mail Bridge verbindet deine E-Mail-Postfächer und deinen Kalender mit Claude, C
 
 Technisch ist es ein Remote-[MCP](https://modelcontextprotocol.io/)-Server mit eigenem OAuth-2.1-Autorisierungsserver und einem Dashboard. Das Dashboard gibt es auf Deutsch und Englisch.
 
+## Warum eine selbst gehostete Brücke?
+
+Wer eine KI im Postfach arbeiten lässt, macht das meist auf eine von zwei Arten: Ein gehosteter Dienst bekommt vollen Zugriff, oder ein kleiner lokaler Mail-MCP-Server läuft mit dem Postfachpasswort in einer Konfigurationsdatei. Mail Bridge ist der Weg dazwischen, für alle, die Hilfe wollen, ohne die Schlüssel abzugeben.
+
+```mermaid
+flowchart LR
+  A["Claude · ChatGPT · andere Agenten"] -- "OAuth-Token pro Agent,<br/>eigene Rechte" --> B["Mail Bridge<br/>(dein Server)"]
+  B -- "IMAP / SMTP / CalDAV<br/>live, nichts gespeichert" --> C["Deine Postfächer<br/>(Strato, IONOS, iCloud, ...)"]
+  D["Du, im Dashboard"] -- "freigeben, aktivieren,<br/>zurücknehmen, entziehen" --> B
+```
+
+| Frage | So löst es Mail Bridge |
+|---|---|
+| Wo liegt mein Postfachpasswort? | Verschlüsselt (AES-256-GCM) auf deinem eigenen Server, einmal im Dashboard eingegeben. Agenten sehen es nie. |
+| Kann die KI alles lesen? | Nur die Postfächer, die du pro Verbindung auswählst, mit einer Stufe pro Postfach: lesen, sortieren, Entwürfe oder senden. |
+| Was, wenn eine Mail versteckte Anweisungen enthält (Prompt Injection)? | Im Modell lässt sich das nicht ausschließen. Deshalb sind die riskanten Schritte außerhalb begrenzt: Senden braucht deine Bestätigung und lässt sich 10 Sekunden zurücknehmen, es gibt ein Tageslimit, nichts wird endgültig gelöscht, Massenaktionen und Regeln brauchen deine Freigabe, und der Server ruft nie Adressen auf, die ein Agent übergibt (die einzige andere Webanfrage ist eine Ein-Klick-Abmeldung an die Adresse aus dem List-Unsubscribe-Kopf der Mail). |
+| Werden meine Mails irgendwo neu gespeichert? | Nein. Mails werden live abgerufen und nach der Antwort verworfen. Gespeichert werden nur kleine Metadaten (Protokoll, Eckdaten von Belegen). |
+| Muss ich zu Outlook oder Gmail umziehen? | Nein. Jedes IMAP/SMTP-Postfach funktioniert; IMAP ist bei klassischen Hostern weiterhin der Standard zum Lesen. |
+| Warum MCP? | Ein Server arbeitet gleichzeitig mit Claude, ChatGPT und anderen MCP-Clients, auf Desktop, im Web und am Handy, ohne Plugin pro App. |
+| Geht auch der Kalender? | Ja, Termine lesen und anlegen über CalDAV (getestet mit iCloud). |
+| DSGVO? | Die Brücke hält die Daten auf deinem Server, aber was ein Agent liest, verarbeitet der KI-Anbieter, den du verbindest. Für Mails mit personenbezogenen Daten anderer brauchst du einen Auftragsverarbeitungsvertrag mit diesem Anbieter (Business- oder Team-Tarife) oder ein lokales Modell. Diesen Teil kann die Brücke nicht für dich lösen. |
+
+Wer kleiner anfangen will: Gib der Brücke nur ein zusätzliches Postfach, in das per Weiterleitung kommt, was die KI sehen soll (Rechnungen, Kontaktanfragen). Alles oben gilt trotzdem.
+
 ## Was sie kann
 
 - **Mehrere Postfächer pro Verbindung.** Ein Agent sieht genau die Postfächer, die du beim Verbinden freigibst.
