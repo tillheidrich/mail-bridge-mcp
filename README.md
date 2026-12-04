@@ -26,7 +26,7 @@ flowchart LR
 | Do I have to move to Outlook or Gmail? | No. Any IMAP/SMTP mailbox works; IMAP is still the common standard for reading mail from classic hosts. |
 | Why MCP? | One server works with Claude, ChatGPT and other MCP clients at the same time, from desktop, web and phone, without a plugin per app. |
 | Calendar too? | Yes, read and create events via CalDAV (tested with iCloud). |
-| GDPR? | The bridge keeps data on your server, but whatever an agent reads is processed by the AI provider you connect. For mail with other people's personal data you need a data processing agreement with that provider (business or team plans) or a local model. The bridge cannot solve that part for you. |
+| GDPR? | The bridge keeps data on your server, but whatever an agent reads is processed by the AI provider you connect. For mail with other people's personal data you need a data processing agreement with that provider (business plans), a European provider or a local model. The bridge works with all of them. Details and a checklist: [docs/PRIVACY.md](docs/PRIVACY.md). |
 
 If you would rather start smaller: give the bridge only one extra mailbox that receives forwards of what the AI should see (invoices, contact form requests). Everything above still applies.
 
@@ -125,6 +125,10 @@ The form has presets for IONOS, Strato, All-Inkl, Hetzner, mailbox.org, Posteo, 
 Outgoing mail uses port 587 (STARTTLS) by default, because many cloud hosts (Hetzner among them) block outgoing port 465.
 
 Microsoft 365 and Outlook.com no longer accept password logins and are not supported at the moment.
+
+## Privacy
+
+The bridge keeps your mail on your side; the AI provider you connect decides the rest. Consumer plan, business plan with a data processing agreement, European provider (Mistral Le Chat) or a local model via Open WebUI: what each means and a checklist for business use are in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Security
 

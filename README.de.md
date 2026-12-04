@@ -26,7 +26,7 @@ flowchart LR
 | Muss ich zu Outlook oder Gmail umziehen? | Nein. Jedes IMAP/SMTP-Postfach funktioniert; IMAP ist bei klassischen Hostern weiterhin der Standard zum Lesen. |
 | Warum MCP? | Ein Server arbeitet gleichzeitig mit Claude, ChatGPT und anderen MCP-Clients, auf Desktop, im Web und am Handy, ohne Plugin pro App. |
 | Geht auch der Kalender? | Ja, Termine lesen und anlegen über CalDAV (getestet mit iCloud). |
-| DSGVO? | Die Brücke hält die Daten auf deinem Server, aber was ein Agent liest, verarbeitet der KI-Anbieter, den du verbindest. Für Mails mit personenbezogenen Daten anderer brauchst du einen Auftragsverarbeitungsvertrag mit diesem Anbieter (Business- oder Team-Tarife) oder ein lokales Modell. Diesen Teil kann die Brücke nicht für dich lösen. |
+| DSGVO? | Die Brücke hält die Daten auf deinem Server, aber was ein Agent liest, verarbeitet der KI-Anbieter, den du verbindest. Für Mails mit personenbezogenen Daten anderer brauchst du einen Auftragsverarbeitungsvertrag mit diesem Anbieter (Business-Tarife), einen europäischen Anbieter oder ein lokales Modell. Die Brücke funktioniert mit allen. Details und Checkliste: [docs/PRIVACY.de.md](docs/PRIVACY.de.md). |
 
 Wer kleiner anfangen will: Gib der Brücke nur ein zusätzliches Postfach, in das per Weiterleitung kommt, was die KI sehen soll (Rechnungen, Kontaktanfragen). Alles oben gilt trotzdem.
 
@@ -101,6 +101,10 @@ Werkzeuge: `list_accounts`, `mailbox_inventory`, `list_folders`, `create_folder`
 ## Anbieter
 
 Vorlagen gibt es für IONOS, Strato, All-Inkl, Hetzner, mailbox.org, Posteo, GMX, WEB.DE, Telekom, Gmail (App-Passwort) und iCloud. Jeder andere Anbieter mit IMAP und SMTP funktioniert mit eigenen Servereinstellungen. Für den Versand ist Port 587 (STARTTLS) voreingestellt, weil viele Cloud-Hoster (auch Hetzner) ausgehend Port 465 sperren. Microsoft 365 und Outlook.com erlauben keine Anmeldung per Passwort mehr und werden derzeit nicht unterstützt.
+
+## Datenschutz
+
+Die Brücke hält deine Mails auf deiner Seite; den Rest entscheidet der KI-Anbieter, den du verbindest. Privat-Tarif, Business-Tarif mit Auftragsverarbeitungsvertrag, europäischer Anbieter (Mistral Le Chat) oder ein lokales Modell über Open WebUI: was das jeweils bedeutet und eine Checkliste für die geschäftliche Nutzung stehen in [docs/PRIVACY.de.md](docs/PRIVACY.de.md).
 
 ## Sicherheit
 
