@@ -28,6 +28,7 @@ async function setup(name: string) {
   imap.addFolder("INBOX", "\\Inbox", 7n);
   imap.addFolder("Archive", "\\Archive", 9n);
   imap.addFolder("Trash", "\\Trash", 11n);
+  imap.addFolder("Spam", "\\Junk", 13n);
   rules.setRuleClientProviderForTests(async () => imap as any);
   bulk.setBulkClientProviderForTests(async () => imap as any);
   const ctx = { userId: u.id, accountId: a.id, accountIds: [a.id], scopes: ["mail:folders", "mail:read", "mail:search", "mail:modify"], clientId: "agent-x", tokenId: "t" };
@@ -112,9 +113,9 @@ test("UIDVALIDITY-Wechsel: Regel fängt neu an und fasst alte UIDs nicht an; 'nu
   assert.equal(rules.listRules(ctx as any).rules[0].state, "paused");
 });
 
-test("Regeln: kein Papierkorb als Ziel, keine Regel auf Gesendet/Papierkorb, kein Zugriff auf fremde Regeln", async () => {
+test("Regeln: kein Spam als Ziel, keine Regel auf Gesendet/Papierkorb, kein Zugriff auf fremde Regeln", async () => {
   const s1 = await setup("own");
-  await assert.rejects(s1.rules.createRule(s1.ctx as any, { name: "x1x", match: { fromExact: "a@b.cd" }, actions: { moveTo: "Trash" } }), /Trash/);
+  await assert.rejects(s1.rules.createRule(s1.ctx as any, { name: "x1x", match: { fromExact: "a@b.cd" }, actions: { moveTo: "Spam" } }), /Spam/);
   await assert.rejects(s1.rules.createRule(s1.ctx as any, { name: "x2x", folder: "Trash", match: { fromExact: "a@b.cd" }, actions: { markRead: true } }), /not on Trash/);
   await assert.rejects(s1.rules.createRule(s1.ctx as any, { name: "x3x", match: { seen: false }, actions: { markRead: true } }), /needs a sender/);
   const r = await s1.rules.createRule(s1.ctx as any, { name: "ok rule", match: { fromExact: "a@b.cd" }, actions: { markRead: true } });

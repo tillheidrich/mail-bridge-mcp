@@ -46,10 +46,18 @@ export async function resolveFolder(client: ImapFlow, wanted: string): Promise<s
     if (!hit) throw new Error("This account has no Archive folder; create one with create_folder or name a folder");
     return hit.path;
   }
+  if (wanted.toLowerCase() === "trash") {
+    const hit = folders.find((f) => f.specialUse === "\\Trash")
+      ?? folders.find((f) => /^(trash|papierkorb|gel(ö|oe)schte (objekte|elemente)|deleted (items|messages))$/i.test(f.path));
+    if (!hit) throw new Error("This account has no Trash folder");
+    return hit.path;
+  }
   const hit = folders.find((f) => f.path === wanted);
   if (!hit) throw new Error(`Folder "${wanted}" does not exist in this account`);
-  if (hit.specialUse === "\\Trash" || hit.specialUse === "\\Junk" || hit.specialUse === "\\Drafts") {
-    throw new Error("Bulk actions do not move mail into Trash, Spam or Drafts");
+  // Trash is allowed (IMAP MOVE, undo moves the mail back; nothing is expunged).
+  // Spam and Drafts stay forbidden.
+  if (hit.specialUse === "\\Junk" || hit.specialUse === "\\Drafts") {
+    throw new Error("Bulk actions do not move mail into Spam or Drafts");
   }
   return hit.path;
 }

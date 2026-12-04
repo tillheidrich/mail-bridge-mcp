@@ -31,7 +31,7 @@ In the SQLite database in the volume `/app/data`:
 - **Sending** is off server-wide until `ALLOW_SEND=true`. Then the connection also needs the `mail:send` permission. Only messages in the Drafts folder that carry the `\Draft` flag are sent, with at most 50 recipients. Agents cannot move mail into the Drafts folder. Each draft is sent at most once: its `\Draft` flag is removed before sending (and restored if sending fails), and parallel calls for the same draft are refused. Note: with `mail:send`, an agent can also send drafts the user started in their own mail app.
 - **Sender:** only the login address of the mailbox or an alias listed for it in the dashboard, both for drafts and for sending. Headers of incoming mail only choose between these addresses.
 - **Daily limit:** a slot is reserved in one database transaction before any network call, so parallel calls cannot overrun it.
-- **Deleting** means moving to Trash. The bridge never sets `\Deleted`, never expunges and only moves mail on servers that support IMAP MOVE. After sending, the draft is moved to Trash.
+- **Deleting** means moving to Trash. The bridge never sets `\Deleted`, never expunges and only moves mail on servers that support IMAP MOVE. After sending, the draft is moved to Trash. Bulk actions and rules may also move mail to Trash (undoable with `undo_job` while it is there); Spam and Drafts are never targets.
 - **Calendar:** events are never deleted.
 - **Sizes and time:** attachments, mail size, response length and timeouts are limited. HTML is converted to text in linear time (single forward scans, no backtracking regexes).
 

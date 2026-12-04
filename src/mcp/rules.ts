@@ -22,7 +22,7 @@ import {
  * - A rule only ever sees mail that arrives after it was activated or simulated (a checkpoint UID per rule).
  *   Old mail is cleaned up separately with preview_bulk_action / apply_bulk_action.
  * - Same protection as bulk actions: starred, drafts, invoice/contract words are never touched.
- *   Actions: mark as read and/or move with IMAP MOVE; never into Trash, Spam or Drafts; nothing is deleted.
+ *   Actions: mark as read and/or move with IMAP MOVE; Trash is allowed (undoable, never expunged), Spam and Drafts are not.
  * - Stored: the rule itself, counts and UIDs of acted mail (for later undo), never subjects or content.
  */
 

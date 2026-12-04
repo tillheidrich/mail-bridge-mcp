@@ -219,7 +219,7 @@ export function createMcpServer(getCtx: () => TokenContext): McpServer {
       match: bulkMatch,
       actions: z.object({
         markRead: z.boolean().optional().describe("Mark as read"),
-        moveTo: z.string().max(500).optional().describe("'archive' for the account's Archive folder, or a folder path"),
+        moveTo: z.string().max(500).optional().describe("'archive' or 'trash' for the account's Archive or Trash folder, or a folder path. Trash is undoable (undo_job); nothing is deleted for good. Spam and Drafts are not allowed."),
       }),
       limit: z.number().int().min(1).max(PLAN_MAX).optional().default(5000).describe("At most this many mails in the plan (e.g. 20 for a pilot)"),
       order: z.enum(["oldest", "newest"]).optional().default("oldest").describe("Which ones first when the limit applies"),
@@ -263,7 +263,7 @@ export function createMcpServer(getCtx: () => TokenContext): McpServer {
 
   const ruleActions = z.object({
     markRead: z.boolean().optional().describe("Mark as read"),
-    moveTo: z.string().max(500).optional().describe("'archive' for the account's Archive folder, or a folder path"),
+    moveTo: z.string().max(500).optional().describe("'archive' or 'trash' for the account's Archive or Trash folder, or a folder path. Trash is undoable (undo_job); nothing is deleted for good. Spam and Drafts are not allowed."),
   });
 
   if (can("mail:modify")) server.tool(

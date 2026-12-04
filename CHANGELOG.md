@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.1 (2026-12-04)
+
+- Bulk actions and rules may now move mail to Trash (`moveTo: "trash"` finds the account's Trash folder). It is still an IMAP MOVE: nothing is expunged, `undo_job` brings the mails back as long as they are in Trash. Spam and Drafts stay forbidden as targets; protection (starred, invoice and contract words) applies as before
+- Mail in Trash is removed by the mail provider after its own retention time; undo only works until then
+
 ## 2.6.0 (2026-12-04)
 
 - Standing rules for new mail, run by the server every 5 minutes (`RULE_POLL_SECONDS`), independent of any chat or of the Mac

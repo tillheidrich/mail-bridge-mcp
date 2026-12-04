@@ -32,6 +32,7 @@ async function setup(name: string) {
   imap.addFolder("INBOX", "\\Inbox", 7n);
   imap.addFolder("Archive", "\\Archive", 9n);
   imap.addFolder("Trash", "\\Trash", 11n);
+  imap.addFolder("Spam", "\\Junk", 13n);
   bulk.setBulkClientProviderForTests(async () => imap as any);
   const ctx = { userId: u.id, accountId: a.id, accountIds: [a.id], scopes: ["mail:folders", "mail:read", "mail:search", "mail:modify"], clientId: "bulk-c", tokenId };
   const runAll = async () => { for (let i = 0; i < 50; i++) await bulk.tickJobs(); };
@@ -155,7 +156,7 @@ test("Stern während des Jobs schützt die Mail; widerrufene Verbindung oder 'nu
   assert.equal(imap.folders.get("INBOX")!.msgs.size, 4, "nichts verschoben");
 });
 
-test("Fremde Pläne und Jobs sind nicht erreichbar; Ziel Papierkorb ist verboten; leere Regel wird abgelehnt", async () => {
+test("Fremde Pläne und Jobs sind nicht erreichbar; Ziel Spam ist verboten; leere Regel wird abgelehnt", async () => {
   const s1 = await setup("owner");
   for (let i = 0; i < 3; i++) s1.imap.add("INBOX", "promo@shop.example", `Rabatt ${i}`);
   const p = await s1.bulk.previewBulkAction(s1.ctx as any, { match: { fromExact: "promo@shop.example" }, actions: { markRead: true } });
@@ -165,6 +166,28 @@ test("Fremde Pläne und Jobs sind nicht erreichbar; Ziel Papierkorb ist verboten
   assert.throws(() => s2.bulk.getJob(s2.ctx as any, { jobId: job.jobId }), /Job not found/);
   assert.throws(() => s2.bulk.controlJob(s2.ctx as any, { jobId: job.jobId, action: "cancel" }), /Job not found/);
   assert.throws(() => s2.bulk.undoJob(s2.ctx as any, { jobId: job.jobId, dryRun: true }), /Job not found/);
-  await assert.rejects(s1.bulk.previewBulkAction(s1.ctx as any, { match: { fromExact: "promo@shop.example" }, actions: { moveTo: "Trash" } }), /Trash/);
+  await assert.rejects(s1.bulk.previewBulkAction(s1.ctx as any, { match: { fromExact: "promo@shop.example" }, actions: { moveTo: "Spam" } }), /Spam/);
   await assert.rejects(s1.bulk.previewBulkAction(s1.ctx as any, { match: { seen: false }, actions: { markRead: true } }), /needs a sender/);
+});
+
+test("Jetpack in den Papierkorb: Ziel 'trash', Schutz greift, Rücknahme holt alles zurück", async () => {
+  const { bulk, imap, ctx } = await setup("trash");
+  // Leftover jobs of earlier tests would run against this fake server (the test client provider is global)
+  (await import("../src/db/database.js")).getDb().prepare("UPDATE bulk_jobs SET state = 'cancelled' WHERE state IN ('pending', 'running', 'paused')").run();
+  for (let i = 0; i < 4; i++) imap.add("INBOX", JET, "Blog von Till Junker ist wieder online!");
+  imap.add("INBOX", JET, "Blog von Till Junker ist wieder online!", ["\\Flagged"]);
+  const p = await bulk.previewBulkAction(ctx as any, { match: jetpackMatch, actions: { markRead: true, moveTo: "trash" } });
+  assert.equal(p.destination, "Trash");
+  assert.equal(p.inPlan, 4);
+  const job = bulk.applyBulkAction(ctx as any, { planId: p.planId });
+  for (let i = 0; i < 5; i++) await bulk.tickJobs();
+  assert.equal(bulk.getJob(ctx as any, { jobId: job.jobId }).ok, 4);
+  assert.equal(imap.folders.get("Trash")!.msgs.size, 4);
+  assert.equal(imap.folders.get("INBOX")!.msgs.size, 1, "Stern bleibt im Posteingang");
+  bulk.undoJob(ctx as any, { jobId: job.jobId, dryRun: false });
+  for (let i = 0; i < 5; i++) await bulk.tickJobs();
+  assert.equal(imap.folders.get("Trash")!.msgs.size, 0);
+  const inbox = [...imap.folders.get("INBOX")!.msgs.values()];
+  assert.equal(inbox.length, 5);
+  assert.equal(inbox.filter((m) => !m.flags.has("\\Seen")).length, 5, "Ungelesen-Status wiederhergestellt");
 });
