@@ -1,6 +1,7 @@
 import { getImapClient } from "../../imap/client.js";
 import { mapAddresses, parseMessage, PREVIEW_FETCH_BYTES } from "../../imap/parse.js";
 import { checkPermission } from "../permissions.js";
+import { hiddenFilter, assertVisible } from "../visibility.js";
 import type { TokenContext } from "../../types.js";
 
 export const PREVIEW_CHARS = 2000;
@@ -61,8 +62,9 @@ export async function listMessages(ctx: TokenContext, args: {
     for await (const msg of client.fetch(`${start}:${end}`, fetchQuery(includeBody) as any)) {
       raw.push(msg);
     }
+    const hidden = hiddenFilter(ctx.userId, ctx.accountId);
     const messages = [];
-    for (const msg of raw.reverse()) messages.push(await summarize(msg, includeBody));
+    for (const msg of raw.reverse()) if (!hidden(msg.envelope?.from)) messages.push(await summarize(msg, includeBody));
     return { messages, total, page, pageSize, hasMore: start > 1 };
   } finally {
     lock.release();

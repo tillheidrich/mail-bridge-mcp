@@ -1,5 +1,6 @@
 import { simpleParser } from "mailparser";
 import type { AddressObject } from "mailparser";
+import { authResults, authVerdict, extractLinks, parseInvitations } from "./signals.js";
 
 /** Max. raw bytes fetched for body previews (list/search with includeBody). */
 export const PREVIEW_FETCH_BYTES = 256 * 1024;
@@ -24,7 +25,7 @@ function flattenAddressObject(a: AddressObject | AddressObject[] | undefined): {
  * Turn raw RFC 822 source into readable text: decodes MIME/quoted-printable/base64 and charsets,
  * falls back to a text rendering of the HTML part. Attachments are listed, never returned.
  */
-export async function parseMessage(source: Buffer | undefined, maxChars: number) {
+export async function parseMessage(source: Buffer | undefined, maxChars: number, opts: { offset?: number; signals?: boolean } = {}) {
   if (!source || source.length === 0) {
     return { body: "", truncated: false, attachments: [] as any[], replyTo: [], references: undefined as string[] | undefined };
   }
@@ -33,13 +34,34 @@ export async function parseMessage(source: Buffer | undefined, maxChars: number)
   if (!body && typeof parsed.html === "string") {
     body = htmlToText(parsed.html);
   }
+  const fullLength = body.length;
+  const offset = Math.max(0, Math.min(opts.offset ?? 0, fullLength));
+  body = body.slice(offset);
   const truncated = body.length > maxChars;
   if (truncated) body = body.slice(0, maxChars);
+
+  let signals: Record<string, unknown> | undefined;
+  if (opts.signals) {
+    const raw = parsed.headerLines?.filter((h) => h.key === "authentication-results").map((h) => h.line.replace(/^[^:]*:\s*/, "")) ?? [];
+    const auth = authResults(raw);
+    const invitations = (parsed.attachments || [])
+      .filter((a) => (a.contentType || "").toLowerCase() === "text/calendar" || /\.ics$/i.test(a.filename || ""))
+      .flatMap((a) => parseInvitations(a.content.toString("utf8")));
+    signals = {
+      senderCheck: { verdict: authVerdict(auth), ...(auth || {}) },
+      links: extractLinks(typeof parsed.html === "string" ? parsed.html : null, parsed.text || null),
+      invitations,
+    };
+  }
 
   const refs = parsed.references;
   return {
     body,
     truncated,
+    offset,
+    fullLength,
+    nextOffset: truncated ? offset + maxChars : null,
+    signals,
     replyTo: flattenAddressObject(parsed.replyTo),
     references: refs ? (Array.isArray(refs) ? refs : [refs]) : undefined,
     attachments: (parsed.attachments || []).map((att, index) => ({

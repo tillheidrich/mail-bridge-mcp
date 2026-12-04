@@ -1,11 +1,13 @@
 import { getImapClient } from "../../imap/client.js";
 import { checkPermission } from "../permissions.js";
+import { hiddenFilter, assertVisible } from "../visibility.js";
 import { fetchQuery, summarize } from "./listMessages.js";
 import type { TokenContext } from "../../types.js";
 
 export async function searchMessages(ctx: TokenContext, args: {
   folder?: string; query?: string; from?: string; to?: string;
   since?: string; before?: string; unseen?: boolean; limit?: number; includeBody?: boolean; cursor?: number;
+  subject?: string; body?: string; flagged?: boolean; answered?: boolean; hasAttachment?: boolean;
 }) {
   checkPermission(ctx.scopes, "mail:search");
   const client = await getImapClient(ctx.accountId);
@@ -22,6 +24,12 @@ export async function searchMessages(ctx: TokenContext, args: {
     if (args.since) criteria.since = new Date(`${args.since}T00:00:00Z`);
     if (args.before) criteria.before = new Date(`${args.before}T00:00:00Z`);
     if (args.unseen) criteria.seen = false;
+    if (args.subject) criteria.subject = args.subject;
+    if (args.body) criteria.body = args.body;
+    if (args.flagged !== undefined) criteria.flagged = args.flagged;
+    if (args.answered !== undefined) criteria.answered = args.answered;
+    // Heuristic like most mail apps: mails with attachments are multipart/mixed
+    if (args.hasAttachment) criteria.header = { "content-type": "multipart/mixed" };
 
     const result = await client.search(Object.keys(criteria).length > 0 ? criteria : { all: true }, { uid: true });
     const all = (Array.isArray(result) ? result : []).sort((a, b) => a - b);
@@ -37,8 +45,9 @@ export async function searchMessages(ctx: TokenContext, args: {
       raw.push(msg);
     }
     raw.sort((a, b) => b.uid - a.uid);
+    const hidden = hiddenFilter(ctx.userId, ctx.accountId);
     const messages = [];
-    for (const msg of raw) messages.push(await summarize(msg, includeBody));
+    for (const msg of raw) if (!hidden(msg.envelope?.from)) messages.push(await summarize(msg, includeBody));
     const remaining = uids.length - selected.length;
     return { messages, total: all.length, returned: messages.length, remaining, nextCursor: remaining > 0 ? selected[0] : null };
   } finally {

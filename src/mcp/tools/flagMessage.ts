@@ -1,6 +1,7 @@
 import { getImapClient } from "../../imap/client.js";
 import { findSpecialFolder, assertCanMove } from "../folders.js";
 import { checkPermission } from "../permissions.js";
+import { hiddenFilter, assertVisible } from "../visibility.js";
 import type { TokenContext } from "../../types.js";
 
 export const flagMessageDef = {
@@ -37,6 +38,9 @@ export async function flagMessage(ctx: TokenContext, args: {
 
   const lock = await client.getMailboxLock(folder);
   try {
+    const msg: any = await client.fetchOne(String(args.uid), { uid: true, envelope: true }, { uid: true });
+    if (!msg) throw new Error(`Message UID ${args.uid} not found`);
+    assertVisible(hiddenFilter(ctx.userId, ctx.accountId), msg.envelope?.from, args.uid);
     if (args.seen === true) addFlags.push("\\Seen");
     if (args.seen === false) removeFlags.push("\\Seen");
     if (args.flagged === true) addFlags.push("\\Flagged");

@@ -23,6 +23,8 @@ import { listJobsForUser, controlJobById } from "../mcp/bulk.js";
 import { listRulesForUser, activateRule, setRuleStateByUser } from "../mcp/rules.js";
 import { receiptRowsForUser, receiptsCsv, receiptPdfs } from "../receipts/receipts.js";
 import { ZipStream } from "../receipts/zip.js";
+import { getHiddenSenders, setHiddenSenders, getAllowedRecipients, setAllowedRecipients, getMailboxOptions, setMailboxOptions } from "../settings.js";
+import { takeAttachmentLink } from "../mcp/attachmentLinks.js";
 import { portAllowed, IMAP_PORTS, SMTP_PORTS } from "../imap/hostCheck.js";
 import { langOf, tr, setLangCookie, locale, type Lang, type T } from "./i18n.js";
 import type { ImapAccount } from "../types.js";
@@ -144,6 +146,9 @@ const TOOL_LABEL: Record<string, [string, string]> = {
   preview_multi_bulk_action: ["Mehrere Massenaktionen geplant", "Planned several bulk actions"],
   apply_plan_group: ["Plangruppe gestartet", "Started plan group"],
   scan_receipts: ["Belege gesucht", "Scanned for receipts"],
+  delete_messages: ["Endgültig gelöscht", "Deleted for good"],
+  imap_command: ["IMAP-Befehle ausgeführt", "Ran IMAP commands"],
+  create_attachment_link: ["Download-Link erstellt", "Created download link"],
   list_receipts: ["Belege aufgelistet", "Listed receipts"],
   get_receipt: ["Beleg gelesen", "Read receipt"],
   set_receipt_review: ["Beleg geprüft", "Reviewed receipt"],
@@ -410,6 +415,7 @@ router.get("/dashboard", requireLogin, (req, res) => {
         <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/test">${csrf}<button class="btn-quiet btn-sm">${t("Testen", "Test")}</button></form>
         <a class="btn btn-quiet btn-sm" href="/accounts/${encodeURIComponent(a.id)}/edit">${t("Bearbeiten", "Edit")}</a>
         <a class="btn btn-quiet btn-sm" href="/accounts/${encodeURIComponent(a.id)}/signature">${t("Signaturen", "Signatures")}</a>
+        <a class="btn btn-quiet btn-sm" href="/accounts/${encodeURIComponent(a.id)}/protection">${t("Schutz", "Protection")}</a>
         <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/delete">${csrf}<button class="btn-danger btn-sm" aria-label="${escapeHtml(a.label)} ${t("entfernen", "remove")}">${t("Entfernen", "Remove")}</button></form>
       </td>
     </tr>`;
@@ -1057,6 +1063,80 @@ router.post("/accounts/:id/access", requireLogin, verifyCsrf, (req, res) => {
   if (!ACCESS_LEVELS.includes(level)) return res.redirect("/dashboard");
   setAccessLevel(req.session.userId!, a.id, level);
   res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(`${a.label}: ${pick(lang, ACCESS_LABEL[level], level)}. ${t("Gilt sofort.", "Applies immediately.")}`)}`);
+});
+
+// -- Schutz pro Postfach / protection per mailbox --
+router.get("/accounts/:id/protection", requireLogin, (req, res) => {
+  const { t } = i18n(req);
+  const user = getUserById(req.session.userId!)!;
+  const a = getAccount(String(req.params.id));
+  if (!a || a.user_id !== user.id) return res.redirect("/dashboard");
+  const o = getMailboxOptions(user.id, a.id);
+  const check = (name: string, on: boolean, label: string, small: string, disabled = false) =>
+    `<label class="check"><input type="checkbox" name="${name}" value="1"${on ? " checked" : ""}${disabled ? " disabled" : ""}><span>${label}<small>${small}</small></span></label>`;
+  res.send(page(req, t("Schutz und Rechte", "Protection and permissions"), `
+    <div class="page-head">
+      <h1>${t("Schutz und Rechte", "Protection and permissions")}</h1>
+      <p>${escapeHtml(a.label)} · ${escapeHtml(a.username)}</p>
+    </div>
+    <div class="card">
+      ${notice("error", req.query.error as string | undefined)}
+      <form method="POST" action="/accounts/${encodeURIComponent(a.id)}/protection">
+        ${csrfField(req)}
+        <fieldset>
+          <legend>${t("Unsichtbare Absender", "Hidden senders")}</legend>
+          <label for="hidden">${t("Mails dieser Absender sehen Agenten nicht", "Agents do not see mail from these senders")}</label>
+          <textarea id="hidden" name="hidden" rows="5" maxlength="20000" placeholder="${t("bank.de&#10;praxis@beispiel.de&#10;*@*.krankenkasse.de", "bank.com&#10;doctor@example.com&#10;*@*.insurer.com")}">${escapeHtml(getHiddenSenders(user.id, a.id).join("\n"))}</textarea>
+          <p class="hint">${t("Eine Adresse, Domain oder ein Muster pro Zeile. Diese Mails tauchen für Agenten nirgends auf: nicht in Listen, nicht lesbar, nicht änderbar, auch nicht bei Massenaktionen, Regeln und Belegen. In deinem Mailprogramm bleibt alles wie es ist.", "One address, domain or pattern per line. These mails do not show up for agents anywhere: not in lists, not readable, not changeable, also not in bulk actions, rules and receipts. Your mail app is not affected.")}</p>
+        </fieldset>
+        <fieldset>
+          <legend>${t("Erlaubte Empfänger", "Allowed recipients")}</legend>
+          <label for="recipients">${t("Entwürfe dieses Postfachs gehen nur an", "Drafts of this mailbox only go to")}</label>
+          <textarea id="recipients" name="recipients" rows="5" maxlength="20000" placeholder="${t("kunde@beispiel.de&#10;heidrich-digital.de", "client@example.com&#10;example.org")}">${escapeHtml(getAllowedRecipients(user.id, a.id).join("\n"))}</textarea>
+          <p class="hint">${t("Leer heißt: keine Einschränkung; Bestätigung und Tageslimit gelten weiter. Steht hier etwas, sendet die Brücke nur, wenn jeder Empfänger passt. Das schützt davor, dass eine präparierte Mail Daten nach außen schickt.", "Empty means no restriction; confirmation and daily limit still apply. If filled, the bridge only sends when every recipient matches. This protects against a crafted mail sending data out.")}</p>
+        </fieldset>
+        <fieldset>
+          <legend>${t("Erweiterte Rechte (standardmäßig aus)", "Advanced permissions (off by default)")}</legend>
+          ${check("allow_delete", o.allowDelete, t("Endgültiges Löschen erlauben", "Allow permanent deletion"), t("Agenten bekommen delete_messages: bis zu 100 Mails endgültig löschen, nach Vorschau und Bestätigung. Markierte Mails und Rechnungen bleiben geschützt. Nicht rückgängig zu machen.", "Agents get delete_messages: delete up to 100 mails for good, after a preview and confirmation. Starred mail and invoices stay protected. Cannot be undone."))}
+          ${check("allow_links", o.allowAttachmentLinks, t("Download-Links für Anhänge erlauben", "Allow attachment download links"), t("Agenten können dir einen Link zu einem Anhang geben, den nur du angemeldet 60 Minuten lang öffnen kannst. Die Datei liegt nur im Arbeitsspeicher, nie auf der Festplatte.", "Agents can give you a link to an attachment that only you, logged in, can open for 60 minutes. The file is kept in memory only, never on disk."))}
+          ${check("allow_raw", o.allowRawImap, t("Rohe IMAP-Befehle erlauben (Experten)", "Allow raw IMAP commands (experts)"), (config.allowRawImap ? "" : t("Auf diesem Server aus (ALLOW_RAW_IMAP). ", "Off on this server (ALLOW_RAW_IMAP). ")) + t("Agenten bekommen imap_command. Diese Befehle umgehen alle anderen Schutzregeln der Brücke, auch unsichtbare Absender und das Löschverbot.", "Agents get imap_command. These commands bypass all other protections of the bridge, including hidden senders and the delete ban."), !config.allowRawImap)}
+        </fieldset>
+        <div class="btn-row">
+          <button type="submit">${t("Speichern", "Save")}</button>
+          <a class="btn btn-quiet" href="/dashboard">${t("Abbrechen", "Cancel")}</a>
+        </div>
+      </form>
+    </div>`, user.username, csrfField(req), { narrow: true }));
+});
+
+router.post("/accounts/:id/protection", requireLogin, verifyCsrf, (req, res) => {
+  const { t } = i18n(req);
+  const a = getAccount(String(req.params.id));
+  if (!a || a.user_id !== req.session.userId) return res.redirect("/dashboard");
+  const back = (msg: string) => res.redirect(`/accounts/${encodeURIComponent(a.id)}/protection?error=${encodeURIComponent(msg)}`);
+  try {
+    // Validate both lists before saving either
+    setHiddenSenders(req.session.userId!, a.id, String(req.body.hidden || "").slice(0, 20000));
+    setAllowedRecipients(req.session.userId!, a.id, String(req.body.recipients || "").slice(0, 20000));
+  } catch (e: any) {
+    return back(e?.message || "Invalid entry");
+  }
+  setMailboxOptions(req.session.userId!, a.id, {
+    allowDelete: req.body.allow_delete === "1",
+    allowAttachmentLinks: req.body.allow_links === "1",
+    allowRawImap: config.allowRawImap && req.body.allow_raw === "1",
+  });
+  res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(`${a.label}: ${t("Schutz gespeichert. Agenten sehen neue Werkzeuge nach dem erneuten Verbinden.", "Protection saved. Agents see new tools after reconnecting.")}`)}`);
+});
+
+router.get("/download/:token", requireLogin, (req, res) => {
+  const e = takeAttachmentLink(String(req.params.token), req.session.userId!);
+  if (!e) return res.status(404).send("Link not found or expired");
+  res.setHeader("Content-Type", e.contentType);
+  res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(e.filename)}`);
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.send(e.data);
 });
 
 // -- Kalender / calendars --

@@ -1,5 +1,6 @@
 import { getImapClient } from "../../imap/client.js";
 import { checkPermission } from "../permissions.js";
+import { hiddenFilter, assertVisible } from "../visibility.js";
 import { parseListUnsubscribe, parseMailto, postOneClick } from "../../net/oneClick.js";
 import { createDraft } from "./createDraft.js";
 import { assertNotDrafts, assertCanMove } from "../folders.js";
@@ -41,6 +42,7 @@ export async function unsubscribe(ctx: TokenContext, args: { folder?: string; ui
       envelope: true, headers: ["list-unsubscribe", "list-unsubscribe-post", "list-id"],
     }, { uid: true });
     if (!msg) throw new Error(`Message ${args.uid} not found in ${folder}`);
+    assertVisible(hiddenFilter(ctx.userId, ctx.accountId), msg.envelope?.from, args.uid);
     hdr = headerMap(msg.headers);
     subject = String(msg.envelope?.subject || "");
     from = String(msg.envelope?.from?.[0]?.address || "");

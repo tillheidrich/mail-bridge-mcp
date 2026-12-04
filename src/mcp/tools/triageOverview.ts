@@ -1,6 +1,7 @@
 import { getImapClient } from "../../imap/client.js";
 import { mapAddresses } from "../../imap/parse.js";
 import { checkPermission } from "../permissions.js";
+import { hiddenFilter } from "../visibility.js";
 import { allowedAccounts, resolveAccount } from "../accountResolve.js";
 import type { TokenContext } from "../../types.js";
 
@@ -22,7 +23,9 @@ export async function triageOverview(ctx: TokenContext, args: { account?: string
         const pick = unseen.slice(-perAccount);
         const messages: any[] = [];
         if (pick.length) {
+          const isHidden = hiddenFilter(ctx.userId, a.id);
           for await (const m of client.fetch(pick.join(","), { envelope: true, flags: true, uid: true }, { uid: true })) {
+            if (isHidden(m.envelope?.from)) continue;
             messages.push({
               uid: m.uid,
               from: mapAddresses(m.envelope?.from),

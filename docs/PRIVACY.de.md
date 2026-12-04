@@ -38,7 +38,8 @@ Du kannst die Stufen auch mischen: ein lokales oder europäisches Modell für da
 
 - Ein Auftragsverarbeitungsvertrag mit dem KI-Anbieter oder ein lokales Modell.
 - Ein Eintrag im Verzeichnis von Verarbeitungstätigkeiten (Art. 30 DSGVO) und ein Satz in der Datenschutzerklärung, dass eingehende Mails KI-gestützt bearbeitet werden können.
-- Ausschließen, was nicht hineingehört: Gesundheitsdaten, Bewerbungen, Personalthemen, Bank- und Kontomails. Am einfachsten mit einem eigenen Postfach, das nur ausgewählte Weiterleitungen bekommt.
+- Ausschließen, was nicht hineingehört: Gesundheitsdaten, Bewerbungen, Personalthemen, Bank- und Kontomails. Im Dashboard unter „Schutz“ lassen sich solche Absender pro Postfach vor Agenten verbergen; noch einfacher ist ein eigenes Postfach, das nur ausgewählte Weiterleitungen bekommt.
+- Senden auf bekannte Empfänger beschränken („Erlaubte Empfänger“ pro Postfach), damit eine präparierte Mail einen Agenten nicht dazu bringt, Daten an Fremde zu schicken.
 - Berufsgeheimnisträger (Anwälte, Steuerberater, Ärzte; § 203 StGB) brauchen besondere Sorgfalt; für Mandanten- und Patientenmails scheiden Cloud-Modelle meist aus.
 - Senden hinter der Bestätigung und dem Tageslimit lassen (Standard).
 - Postfächer beim Mailanbieter oder auf eigenem Speicher sichern, nicht auf dem Server der Brücke.

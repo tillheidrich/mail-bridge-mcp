@@ -7,6 +7,7 @@ import { htmlToText } from "../imap/parse.js";
 import type { TokenContext } from "../types.js";
 import { checkPermission } from "../mcp/permissions.js";
 import { applyBulkAction, createUidPlan } from "../mcp/bulk.js";
+import { hiddenFilter } from "../mcp/visibility.js";
 import { extractReceipt, isDocumentPdf, worthReading, type Receipt } from "./extract.js";
 
 /**
@@ -124,9 +125,11 @@ export async function scanReceipts(ctx: TokenContext, args: { folder?: string; s
     const page = uids.slice(0, limit);
     if (uids.length > page.length) nextCursor = page[page.length - 1];
 
+    const isHidden = hiddenFilter(ctx.userId, ctx.accountId);
     const envelopes: { uid: number; subject: string; messageId: string; date: Date; size: number; pdf: boolean }[] = [];
     if (page.length) {
       for await (const msg of client.fetch(page.join(","), { uid: true, envelope: true, bodyStructure: true, size: true } as any, { uid: true })) {
+        if (isHidden(msg.envelope?.from)) continue;
         envelopes.push({
           uid: msg.uid, subject: msg.envelope?.subject || "", date: msg.envelope?.date ? new Date(msg.envelope.date) : new Date(),
           messageId: msg.envelope?.messageId || `<uid-${uidvalidity}-${msg.uid}@${folder}>`, size: Number(msg.size || 0), pdf: hasPdfPart(msg.bodyStructure),

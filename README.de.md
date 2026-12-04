@@ -21,7 +21,7 @@ flowchart LR
 |---|---|
 | Wo liegt mein Postfachpasswort? | Verschlüsselt (AES-256-GCM) auf deinem eigenen Server, einmal im Dashboard eingegeben. Agenten sehen es nie. |
 | Kann die KI alles lesen? | Nur die Postfächer, die du pro Verbindung auswählst, mit einer Stufe pro Postfach: lesen, sortieren, Entwürfe oder senden. |
-| Was, wenn eine Mail versteckte Anweisungen enthält (Prompt Injection)? | Im Modell lässt sich das nicht ausschließen. Deshalb sind die riskanten Schritte außerhalb begrenzt: Senden braucht deine Bestätigung und lässt sich 10 Sekunden zurücknehmen, es gibt ein Tageslimit, nichts wird endgültig gelöscht, Massenaktionen und Regeln brauchen deine Freigabe, und der Server ruft nie Adressen auf, die ein Agent übergibt (die einzige andere Webanfrage ist eine Ein-Klick-Abmeldung an die Adresse aus dem List-Unsubscribe-Kopf der Mail). |
+| Was, wenn eine Mail versteckte Anweisungen enthält (Prompt Injection)? | Im Modell lässt sich das nicht ausschließen. Deshalb sind die riskanten Schritte außerhalb begrenzt: Senden braucht deine Bestätigung und lässt sich 10 Sekunden zurücknehmen, es gibt ein Tageslimit, nichts wird endgültig gelöscht, außer du schaltest das pro Postfach ein, du kannst pro Postfach Absender ausblenden und Empfänger beschränken, Massenaktionen und Regeln brauchen deine Freigabe, und der Server ruft nie Adressen auf, die ein Agent übergibt (die einzige andere Webanfrage ist eine Ein-Klick-Abmeldung an die Adresse aus dem List-Unsubscribe-Kopf der Mail). |
 | Werden meine Mails irgendwo neu gespeichert? | Nein. Mails werden live abgerufen und nach der Antwort verworfen. Gespeichert werden nur kleine Metadaten (Protokoll, Eckdaten von Belegen). |
 | Muss ich zu Outlook oder Gmail umziehen? | Nein. Jedes IMAP/SMTP-Postfach funktioniert; IMAP ist bei klassischen Hostern weiterhin der Standard zum Lesen. |
 | Warum MCP? | Ein Server arbeitet gleichzeitig mit Claude, ChatGPT und anderen MCP-Clients, auf Desktop, im Web und am Handy, ohne Plugin pro App. |
@@ -33,7 +33,8 @@ Wer kleiner anfangen will: Gib der Brücke nur ein zusätzliches Postfach, in da
 ## Was sie kann
 
 - **Mehrere Postfächer pro Verbindung.** Ein Agent sieht genau die Postfächer, die du beim Verbinden freigibst.
-- **Lesen, suchen, sortieren.** Mails und Anhänge lesen (PDF als Text), verschieben, markieren, in den Papierkorb legen. Endgültig gelöscht wird nichts.
+- **Lesen, suchen, sortieren.** Mails und Anhänge lesen (PDF als Text), verschieben, markieren, in den Papierkorb legen. Suche nach Text, Betreff, Inhalt, Absender, Datum, ungelesen, markiert, beantwortet oder mit Anhang; lange Mails werden abschnittsweise gelesen. Zu jeder gelesenen Mail kommen die Absenderprüfung des Anbieters (SPF, DKIM, DMARC), ihre Links und Kalendereinladungen. Endgültig gelöscht wird standardmäßig nichts.
+- **Schutz pro Postfach (Dashboard).** Absender vor Agenten verbergen (Bank, Arzt: diese Mails gibt es für sie nicht) und Senden nur an eingetragene Empfänger erlauben. Standardmäßig aus und nur im Dashboard schaltbar: endgültiges Löschen (mit Vorschau und Bestätigung, markierte Mails und Rechnungen bleiben geschützt), Download-Links für Anhänge (60 Minuten im Arbeitsspeicher, nie auf der Festplatte) und rohe IMAP-Befehle für Experten (braucht zusätzlich `ALLOW_RAW_IMAP=true`).
 - **Signaturen pro Postfach.** Mehrere mit Namen, etwa dienstlich und privat, eine ist Standard. Im Dashboard schreiben, aus gesendeten Mails vorschlagen lassen oder einen Agenten bitten, sie zu hinterlegen.
 - **Entwürfe.** Antworten mit richtigem Betreff und Threading, Anhänge (hochgeladen oder aus einer anderen Mail), HTML-Mails und eine Signatur pro Postfach. Entwürfe sind normale Entwürfe und in jedem Mailprogramm sichtbar.
 - **Alias-Adressen.** Antworten gehen von der Adresse, an die die Mail kam, wenn diese Adresse beim Postfach als Alias eingetragen ist.
@@ -96,7 +97,9 @@ Beim ersten Verbinden öffnet sich die Brücke im Browser. Dort wählst du die P
 
 Ein Agent bekommt nur die Werkzeuge angezeigt, für die er ein Recht hat. Die Postfächer einer Verbindung änderst du später im Dashboard, oder du wählst „Alle Postfächer, auch künftige“. Dann musst du für neue Postfächer nicht neu verbinden. Vorschlag für Arbeitsregeln: [skills/mail-assistent.de.md](skills/mail-assistent.de.md).
 
-Werkzeuge: `list_accounts`, `mailbox_inventory`, `list_folders`, `create_folder`, `list_messages`, `read_message`, `get_thread`, `read_attachment`, `search_messages`, `triage_overview`, `move_message`, `flag_message`, `unsubscribe`, `preview_bulk_action`, `apply_bulk_action`, `preview_mark_all_read`, `preview_multi_bulk_action`, `apply_plan_group`, `list_jobs`, `get_job`, `control_job`, `undo_job`, `list_rules`, `create_rule`, `update_rule`, `preview_rule`, `set_rule_state`, `list_rule_runs`, `scan_receipts`, `list_receipts`, `get_receipt`, `set_receipt_review`, `preview_receipt_filing`, `apply_receipt_filing`, `create_draft`, `send_draft`, `cancel_send`, `list_outbox`, `get_signature`, `set_signature`, `list_calendars`, `list_events`, `create_event`.
+Werkzeuge: `list_accounts`, `mailbox_inventory`, `list_folders`, `create_folder`, `list_messages`, `read_message`, `get_thread`, `read_attachment`, `search_messages`, `triage_overview`, `move_message`, `flag_message`, `unsubscribe`, `preview_bulk_action`, `apply_bulk_action`, `preview_mark_all_read`, `preview_multi_bulk_action`, `apply_plan_group`, `list_jobs`, `get_job`, `control_job`, `undo_job`, `list_rules`, `create_rule`, `update_rule`, `preview_rule`, `set_rule_state`, `list_rule_runs`, `scan_receipts`, `list_receipts`, `get_receipt`, `set_receipt_review`, `preview_receipt_filing`, `apply_receipt_filing`, `create_draft`, `send_draft`, `cancel_send`, `list_outbox`, `delete_messages`*, `create_attachment_link`*, `imap_command`*, `get_signature`, `set_signature`, `list_calendars`, `list_events`, `create_event`.
+
+\* nur sichtbar, wenn für mindestens ein Postfach der Verbindung eingeschaltet.
 
 ## Anbieter
 
@@ -113,3 +116,5 @@ Das Sicherheitsmodell, die Grenzen und wie du Lücken meldest, stehen in [SECURI
 ## Herkunft und Lizenz
 
 Mail Bridge baut auf [imap-mcp-server](https://github.com/mkrasselt1/imap-mcp-server) von Michael Krasselt auf. MIT-Lizenz, siehe [LICENSE](LICENSE). Entwickelt von [Heidrich Digital](https://heidrich-digital.de).
+
+Mehrere Schutzfunktionen in 2.9.0 sind Ideen aus [mcp-email-server](https://github.com/Wh1isper/mcp-email-server) von Wh1isper (BSD-3-Clause), einem lokalen Mail-MCP-Server: die Empfänger-Freigabeliste, unsichtbare Absender, gezieltes endgültiges Löschen mit `UID EXPUNGE`, rohe Protokollbefehle hinter einem Schalter, Anhang-Downloads, abschnittsweises Lesen sowie Absenderprüfung, Links und Einladungen in `read_message`. Wir haben beide Projekte am 4. Dezember 2026 verglichen und die Ideen für einen Remote-Server mit mehreren Clients neu umgesetzt; Code wurde nicht übernommen. Danke dafür.

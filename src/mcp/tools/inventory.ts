@@ -1,4 +1,5 @@
 import { getImapClient } from "../../imap/client.js";
+import { hiddenFilter } from "../visibility.js";
 import { checkPermission } from "../permissions.js";
 import type { TokenContext } from "../../types.js";
 
@@ -45,7 +46,9 @@ export async function mailboxInventory(ctx: TokenContext, args: { topSendersFold
       const counts = new Map<string, { count: number; unread: number; name: string }>();
       if (exists > 0) {
         const range = `${Math.max(1, exists - size + 1)}:*`;
+        const isHidden = hiddenFilter(ctx.userId, ctx.accountId);
         for await (const msg of client.fetch(range, { uid: true, envelope: true, flags: true } as any)) {
+          if (isHidden(msg.envelope?.from)) continue;
           const a = msg.envelope?.from?.[0];
           const key = String(a?.address || "(unknown)").toLowerCase();
           const c = counts.get(key) || { count: 0, unread: 0, name: a?.name || "" };

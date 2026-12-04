@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.9.0 (2026-12-04)
+
+Several items in this release are ideas from [mcp-email-server](https://github.com/Wh1isper/mcp-email-server) by Wh1isper (BSD-3-Clause), found when we compared the two projects. They are reimplemented for a remote, multi-client server; no code was copied.
+
+- **Hidden senders** per mailbox (dashboard): mail from listed addresses, domains or patterns does not exist for agents. It is left out of lists, search, threads, the overview and the inventory, cannot be read, replied to, forwarded, moved, flagged or unsubscribed, and is skipped by bulk actions, rules and receipt scans. More than one From address with an active list counts as hidden (fail closed)
+- **Allowed recipients** per mailbox (dashboard): if the list is not empty, a draft is only sent when every recipient matches; checked at preview, confirmation and delivery. Empty list = no restriction, as before
+- `search_messages`: new filters `subject`, `body`, `flagged`, `answered`, `hasAttachment`
+- `read_message`: `bodyOffset` and `maxBodyChars` to read long mails in chunks; `senderCheck` (SPF, DKIM, DMARC from the topmost Authentication-Results header, with a verdict), `links` (data only) and calendar `invitations`
+- **Permanent deletion**, off by default, switched on per mailbox in the dashboard: `delete_messages` deletes up to 100 messages with `\Deleted` and `UID EXPUNGE` on exactly those UIDs (never a folder-wide EXPUNGE, refused without UIDPLUS), preview first, `confirm=true` after the user's OK; starred mail, drafts, invoices and hidden senders are skipped
+- **Attachment download links**, off by default, per mailbox: `create_attachment_link` gives the user a link that only they can open while logged in, valid 60 minutes; the file is held in memory, never on disk
+- **Raw IMAP commands**, off twice by default (`ALLOW_RAW_IMAP=true` and a per-mailbox switch): `imap_command` runs up to 20 single-line commands on its own TLS connection; the server logs in, LOGIN/AUTHENTICATE/STARTTLS and literals are refused, it stops at the first NO/BAD. These commands bypass the other protections, which the dashboard states. No raw SMTP
+- The three switchable tools are only offered to connections where at least one mailbox has them on
+- New dashboard page "Protection" per mailbox
+
 ## 2.8.0 (2026-12-04)
 
 - `preview_mark_all_read`: every unread mail of a mailbox becomes read with one approval (one plan per folder, grouped). Drafts are skipped, Trash and Spam only on request, `olderThanDays` keeps recent mail unread. Mail arriving after the preview stays unread; `undo_job` restores exactly the old unread state

@@ -3,7 +3,8 @@ import type { ImapFlow } from "imapflow";
 import { getDb } from "../db/database.js";
 import { getImapClient } from "../imap/client.js";
 import { getAccount } from "../imap/accounts.js";
-import { getAccessLevel } from "../settings.js";
+import { getAccessLevel, getHiddenSenders } from "../settings.js";
+import { isHiddenSender } from "./addressRules.js";
 import type { TokenContext } from "../types.js";
 import { checkPermission } from "./permissions.js";
 import { assertNotDrafts } from "./folders.js";
@@ -182,6 +183,7 @@ export async function previewRule(ctx: TokenContext, args: { ruleId: number; day
     for (const part of chunk(found, 500)) {
       for await (const msg of client.fetch(part.join(","), { uid: true, envelope: true, flags: true } as any, { uid: true })) {
         const cand = toCandidate(msg);
+        if (isHiddenSender(getHiddenSenders(ctx.userId, r.account_id), cand.fromAddresses)) continue;
         if (!matches(cand, match)) continue;
         matched++;
         const why = protectionReason(cand);
@@ -258,6 +260,7 @@ export async function runRule(r: Row): Promise<Row> {
     for (const part of chunk(uids, 500)) {
       for await (const msg of client.fetch(part.join(","), { uid: true, envelope: true, flags: true } as any, { uid: true })) {
         const cand = toCandidate(msg);
+        if (isHiddenSender(getHiddenSenders(r.user_id, r.account_id), cand.fromAddresses)) continue;
         if (!matches(cand, JSON.parse(r.match_json))) continue;
         matched++;
         if (protectionReason(cand)) { prot++; continue; }

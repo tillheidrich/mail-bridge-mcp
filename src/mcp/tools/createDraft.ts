@@ -8,6 +8,7 @@ import { getImapClient } from "../../imap/client.js";
 import { findSpecialFolder } from "../folders.js";
 import { inlineDataImages } from "../../imap/inlineImages.js";
 import { checkPermission } from "../permissions.js";
+import { hiddenFilter, assertVisible } from "../visibility.js";
 import type { TokenContext } from "../../types.js";
 
 /** Limits for attachments in drafts (A06: every service has bounds). */
@@ -26,7 +27,7 @@ function safeName(n: string | undefined): string {
  * Attachments come either as base64 from the agent (no URLs: the server never fetches what an agent names)
  * or are copied from a message in the same mailbox (forwarding an invoice, a contract, ...).
  */
-async function collectAttachments(client: any, args: {
+async function collectAttachments(client: any, isHidden: (from: any[] | undefined) => boolean, args: {
   attachments?: { filename: string; contentType?: string; base64: string }[];
   attachFromMessage?: { folder?: string; uid: number; filenames?: string[] };
 }): Promise<DraftFile[]> {
@@ -54,8 +55,9 @@ async function collectAttachments(client: any, args: {
     let source: Buffer | undefined;
     const lock = await client.getMailboxLock(folder, { readOnly: true });
     try {
-      const msg: any = await client.fetchOne(String(uid), { uid: true, size: true, source: { maxLength: ATTACHMENT_FETCH_BYTES } } as any, { uid: true });
+      const msg: any = await client.fetchOne(String(uid), { uid: true, size: true, envelope: true, source: { maxLength: ATTACHMENT_FETCH_BYTES } } as any, { uid: true });
       if (!msg) throw new Error(`Message ${uid} not found in ${folder}`);
+      assertVisible(isHidden, msg.envelope?.from, uid);
       if ((msg.size ?? 0) > ATTACHMENT_FETCH_BYTES) throw new Error(`Message ${uid} is too large to copy attachments from`);
       source = msg.source;
     } finally {
@@ -125,6 +127,7 @@ export async function createDraft(ctx: TokenContext, args: {
     try {
       const msg: any = await client.fetchOne(String(args.replyTo.uid), { envelope: true, headers: ["references", "delivered-to", "x-original-to", "envelope-to"] }, { uid: true });
       if (!msg) throw new Error(`Message ${args.replyTo.uid} not found in ${folder}`);
+      assertVisible(hiddenFilter(ctx.userId, ctx.accountId), msg.envelope?.from, args.replyTo.uid);
       const env = msg.envelope || {};
       originalRecipients = [...addresses(env.to), ...addresses(env.cc)];
       const replyTarget = addresses(env.replyTo).length ? addresses(env.replyTo) : addresses(env.from);
@@ -157,8 +160,9 @@ export async function createDraft(ctx: TokenContext, args: {
     let source: Buffer | undefined;
     const lock = await client.getMailboxLock(folder, { readOnly: true });
     try {
-      const msg: any = await client.fetchOne(String(args.forward.uid), { uid: true, size: true, source: { maxLength: ATTACHMENT_FETCH_BYTES } } as any, { uid: true });
+      const msg: any = await client.fetchOne(String(args.forward.uid), { uid: true, size: true, envelope: true, source: { maxLength: ATTACHMENT_FETCH_BYTES } } as any, { uid: true });
       if (!msg) throw new Error(`Message ${args.forward.uid} not found in ${folder}`);
+      assertVisible(hiddenFilter(ctx.userId, ctx.accountId), msg.envelope?.from, args.forward.uid);
       if ((msg.size ?? 0) > ATTACHMENT_FETCH_BYTES) throw new Error(`Message ${args.forward.uid} is too large to forward from here`);
       source = msg.source;
     } finally {
@@ -208,7 +212,7 @@ export async function createDraft(ctx: TokenContext, args: {
     from = [...deliveredTo, ...originalRecipients].find((a) => allowed.has(a)) ?? ownAddress;
   }
 
-  const files = await collectAttachments(client, args);
+  const files = await collectAttachments(client, hiddenFilter(ctx.userId, ctx.accountId), args);
 
   // Uniform signature of this mailbox (set with set_signature); plain text gets the usual "-- " separator
   let text = forwardedText ? `${args.body}\n\n${forwardedText}` : args.body;

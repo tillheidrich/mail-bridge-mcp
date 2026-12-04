@@ -38,7 +38,8 @@ You can also mix levels: a local or European model for the business mailbox, a U
 
 - A data processing agreement with the AI provider, or a local model.
 - An entry in your record of processing activities (Art. 30 GDPR) and a line in your privacy notice that incoming mail may be processed with AI support.
-- Exclude what does not belong there: health data, applications, HR matters, bank and account mail. The simplest way is a separate mailbox that only receives selected forwards.
+- Exclude what does not belong there: health data, applications, HR matters, bank and account mail. In the dashboard under "Protection" you can hide such senders from agents per mailbox; even simpler is a separate mailbox that only receives selected forwards.
+- Restrict sending to known recipients ("Allowed recipients" per mailbox), so a crafted mail cannot make an agent send data to a stranger.
 - Professional secrecy (lawyers, tax advisers, doctors; in Germany § 203 StGB) needs extra care and usually rules out cloud models for client mail.
 - Keep sending behind the confirmation step and the daily limit (defaults).
 - Back up your mailboxes at your mail provider or on your own storage, not on the bridge server.

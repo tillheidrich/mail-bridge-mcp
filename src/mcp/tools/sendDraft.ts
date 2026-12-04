@@ -9,7 +9,8 @@ import { getImapClient } from "../../imap/client.js";
 import { resolvePublic } from "../../imap/hostCheck.js";
 import { ATTACHMENT_FETCH_BYTES } from "../../imap/parse.js";
 import { checkPermission } from "../permissions.js";
-import { getAliases, getSendConfirm, getSendDelay } from "../../settings.js";
+import { getAliases, getSendConfirm, getSendDelay, getAllowedRecipients } from "../../settings.js";
+import { disallowedRecipients } from "../addressRules.js";
 import { getDb } from "../../db/database.js";
 import { hashToken } from "../../oauth/tokenHash.js";
 import { reserveSend, settleSend } from "../sendBudget.js";
@@ -49,6 +50,11 @@ async function loadDraft(client: any, drafts: string, userId: string, accountId:
   if (recipients.length === 0) throw new Error("Draft has no recipient");
   if (recipients.length > 50) throw new Error("Draft has more than 50 recipients; the user has to send it from their mail app");
   if (!p.subject) throw new Error("Draft has no subject");
+  // Allowed recipients (dashboard): checked at preview, confirmation and delivery alike
+  const blocked = disallowedRecipients(getAllowedRecipients(userId, accountId), recipients);
+  if (blocked.length) {
+    throw new Error(`Not sent: ${blocked.slice(0, 5).join(", ")}${blocked.length > 5 ? " …" : ""} ${blocked.length === 1 ? "is" : "are"} not on the allowed recipients list of this mailbox. The user can add them in the dashboard or send the draft from their mail app.`);
+  }
 
   // Sender must be the mailbox itself or an alias the user listed in the dashboard
   const own = account.username.toLowerCase();

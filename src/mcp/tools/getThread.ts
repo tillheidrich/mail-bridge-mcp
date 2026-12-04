@@ -1,6 +1,7 @@
 import { getImapClient } from "../../imap/client.js";
 import { mapAddresses, parseMessage, PREVIEW_FETCH_BYTES } from "../../imap/parse.js";
 import { threadIds, stripQuoted } from "../../imap/threadText.js";
+import { hiddenFilter, assertVisible } from "../visibility.js";
 import { checkPermission } from "../permissions.js";
 import { findSpecialFolder } from "../folders.js";
 import type { TokenContext } from "../../types.js";
@@ -29,6 +30,8 @@ export async function getThread(ctx: TokenContext, args: { folder?: string; uid:
     }
   }
   if (!start) throw new Error(`Message ${args.uid} not found in ${folder}`);
+  const isHidden = hiddenFilter(ctx.userId, ctx.accountId);
+  assertVisible(isHidden, start.envelope?.from, args.uid);
   const refHeader = start.headers ? Buffer.from(start.headers).toString("utf8").replace(/\r?\n[ \t]+/g, " ").replace(/^references:\s*/i, "") : "";
   const { ids, root } = threadIds(start.envelope?.messageId, start.envelope?.inReplyTo, refHeader);
   if (!root) throw new Error("This message has no Message-ID; it cannot be matched to a thread");
@@ -55,6 +58,7 @@ export async function getThread(ctx: TokenContext, args: { folder?: string; uid:
       if (uids.length > pickUids.length) more = true;
       if (pickUids.length === 0) continue;
       for await (const msg of client.fetch(pickUids.join(","), { uid: true, envelope: true, flags: true, source: { maxLength: PREVIEW_FETCH_BYTES } } as any, { uid: true })) {
+        if (isHidden(msg.envelope?.from)) continue;
         const key = msg.envelope?.messageId || `${f}:${msg.uid}`;
         if (!found.has(key)) found.set(key, { folder: f, msg });
       }

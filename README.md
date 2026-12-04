@@ -21,7 +21,7 @@ flowchart LR
 |---|---|
 | Where is my mailbox password? | Encrypted (AES-256-GCM) on your own server, entered once in the dashboard. Agents never see it. |
 | Can the AI read everything? | Only the mailboxes you pick per connection, with a level per mailbox: read, organise, drafts or send. |
-| What if a mail contains hidden instructions (prompt injection)? | It cannot be ruled out inside the model. So the risky steps are limited outside it: sending needs your confirmation and can be undone for 10 seconds, there is a daily limit, nothing is deleted for good, bulk actions and rules need your approval, and the server never fetches addresses an agent passes in (its only other web request is a one-click unsubscribe to the address in the mail's List-Unsubscribe header). |
+| What if a mail contains hidden instructions (prompt injection)? | It cannot be ruled out inside the model. So the risky steps are limited outside it: sending needs your confirmation and can be undone for 10 seconds, there is a daily limit, nothing is deleted for good unless you switch that on per mailbox, you can hide senders and restrict recipients per mailbox, bulk actions and rules need your approval, and the server never fetches addresses an agent passes in (its only other web request is a one-click unsubscribe to the address in the mail's List-Unsubscribe header). |
 | Is my mail stored somewhere new? | No. Mail is fetched live and dropped after the answer. Only small metadata is kept (activity log, receipt key data). |
 | Do I have to move to Outlook or Gmail? | No. Any IMAP/SMTP mailbox works; IMAP is still the common standard for reading mail from classic hosts. |
 | Why MCP? | One server works with Claude, ChatGPT and other MCP clients at the same time, from desktop, web and phone, without a plugin per app. |
@@ -33,7 +33,8 @@ If you would rather start smaller: give the bridge only one extra mailbox that r
 ## Features
 
 - **Several mailboxes per connection.** An agent sees exactly the mailboxes you select when you connect it.
-- **Read, search, organise.** Read mails and attachments (PDF as text), move, flag, move to trash. Nothing is ever deleted for good.
+- **Read, search, organise.** Read mails and attachments (PDF as text), move, flag, move to trash. Search by text, subject, body, sender, date, unread, starred, answered or attachments; long mails are read in chunks. Every read mail comes with the provider's sender check (SPF, DKIM, DMARC), its links and calendar invitations. Nothing is deleted for good by default.
+- **Protection per mailbox (dashboard).** Hide senders from agents (bank, doctor: those mails do not exist for them), and allow sending only to listed recipients. Off by default and only switchable in the dashboard: permanent deletion (preview and confirmation, starred mail and invoices stay protected), download links for attachments (kept in memory for 60 minutes, never on disk) and raw IMAP commands for experts (also needs `ALLOW_RAW_IMAP=true`).
 - **Signatures per mailbox.** Several named ones, e.g. business and private, one is the default. Write them in the dashboard, let one be suggested from your sent mails, or ask an agent to store it.
 - **Drafts.** Replies with the right subject and threading, attachments (uploaded or taken from another mail), HTML mails and a signature per mailbox. Drafts are normal drafts, visible in every mail app.
 - **Alias addresses.** Replies go out from the address the mail was sent to, if that address is listed as an alias of the mailbox.
@@ -80,6 +81,7 @@ Then sign in at `BASE_URL` as `admin` with `ADMIN_PASSWORD`, set your own passwo
 | `ENCRYPTION_KEY` | yes | 64 hex characters, encrypts the mailbox passwords |
 | `SESSION_SECRET` | yes | At least 32 random characters |
 | `ADMIN_PASSWORD` | first start | Password for the user `admin` (min. 12 characters). Without it, a random password is printed to the log once |
+| `ALLOW_RAW_IMAP` | no | `true` allows the per-mailbox switch for raw IMAP commands. Default: off |
 | `ALLOW_SEND` | no | `true` lets agents get the “send” permission. Default: off |
 | `SEND_DAILY_LIMIT` | no | Initial daily send limit, default 100. Changeable in the dashboard |
 | `DRAFT_FROM_NAME` | no | Sender name if none is set for the mailbox |
@@ -114,7 +116,9 @@ An agent only sees the tools it has a permission for. You can change the mailbox
 
 ## Tools
 
-`list_accounts`, `mailbox_inventory`, `list_folders`, `create_folder`, `list_messages`, `read_message`, `get_thread`, `read_attachment`, `search_messages`, `triage_overview`, `move_message`, `flag_message`, `unsubscribe`, `preview_bulk_action`, `apply_bulk_action`, `preview_mark_all_read`, `preview_multi_bulk_action`, `apply_plan_group`, `list_jobs`, `get_job`, `control_job`, `undo_job`, `list_rules`, `create_rule`, `update_rule`, `preview_rule`, `set_rule_state`, `list_rule_runs`, `scan_receipts`, `list_receipts`, `get_receipt`, `set_receipt_review`, `preview_receipt_filing`, `apply_receipt_filing`, `create_draft`, `send_draft`, `cancel_send`, `list_outbox`, `get_signature`, `set_signature`, `list_calendars`, `list_events`, `create_event`.
+`list_accounts`, `mailbox_inventory`, `list_folders`, `create_folder`, `list_messages`, `read_message`, `get_thread`, `read_attachment`, `search_messages`, `triage_overview`, `move_message`, `flag_message`, `unsubscribe`, `preview_bulk_action`, `apply_bulk_action`, `preview_mark_all_read`, `preview_multi_bulk_action`, `apply_plan_group`, `list_jobs`, `get_job`, `control_job`, `undo_job`, `list_rules`, `create_rule`, `update_rule`, `preview_rule`, `set_rule_state`, `list_rule_runs`, `scan_receipts`, `list_receipts`, `get_receipt`, `set_receipt_review`, `preview_receipt_filing`, `apply_receipt_filing`, `create_draft`, `send_draft`, `cancel_send`, `list_outbox`, `delete_messages`*, `create_attachment_link`*, `imap_command`*, `get_signature`, `set_signature`, `list_calendars`, `list_events`, `create_event`.
+
+\* only offered when switched on for at least one mailbox of the connection.
 
 Suggested working rules for your agent: [skills/mail-assistant.md](skills/mail-assistant.md).
 
@@ -154,5 +158,7 @@ Contributions are welcome. Please open an issue first; for security issues use t
 ## Origin and licence
 
 Mail Bridge builds on [imap-mcp-server](https://github.com/mkrasselt1/imap-mcp-server) by Michael Krasselt (OAuth server, IMAP access, basic tools) and adds several mailboxes per connection, drafts, sending with a limit, calendar, unsubscribe, the activity log and the dashboard.
+
+Several protections in 2.9.0 are ideas taken from [mcp-email-server](https://github.com/Wh1isper/mcp-email-server) by Wh1isper (BSD-3-Clause), a local mail MCP server: the recipient allowlist, hidden senders, scoped permanent deletion with `UID EXPUNGE`, raw protocol commands behind a switch, attachment downloads, chunked reading and the sender check, links and invitations in `read_message`. We compared both projects on 4 December 2026 and reimplemented these ideas for a remote, multi-client server; no code was copied. Thank you.
 
 MIT licence, see [LICENSE](LICENSE). Built by [Heidrich Digital](https://heidrich-digital.de).

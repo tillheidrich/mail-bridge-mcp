@@ -3,7 +3,8 @@ import type { ImapFlow } from "imapflow";
 import { getDb } from "../db/database.js";
 import { getImapClient } from "../imap/client.js";
 import { getAccount } from "../imap/accounts.js";
-import { getAccessLevel } from "../settings.js";
+import { getAccessLevel, getHiddenSenders } from "../settings.js";
+import { isHiddenSender } from "./addressRules.js";
 import { parseAccountIds, type TokenContext } from "../types.js";
 import { checkPermission } from "./permissions.js";
 import { assertNotDrafts } from "./folders.js";
@@ -111,6 +112,7 @@ export async function previewBulkAction(ctx: TokenContext, args: {
     const protectedCounts: Record<string, number> = {};
     const sample: any[] = [];
     let matched = 0;
+    const hiddenPatterns = getHiddenSenders(ctx.userId, ctx.accountId);
     for (const part of chunk(found, 500)) {
       for await (const msg of client.fetch(part.join(","), { uid: true, envelope: true, flags: true } as any, { uid: true })) {
         const from = addressList(msg.envelope?.from);
@@ -119,6 +121,7 @@ export async function previewBulkAction(ctx: TokenContext, args: {
           to: addressList(msg.envelope?.to).addresses, subject: msg.envelope?.subject || "",
           flags: [...((msg.flags as Set<string>) || [])],
         };
+        if (hiddenPatterns.length && isHiddenSender(hiddenPatterns, cand.fromAddresses)) continue;
         if (!matches(cand, args.match)) continue;
         matched++;
         const why = protectionReason(cand, { readOnlyChange: isReadOnlyChange(args.actions) });
@@ -184,6 +187,7 @@ export async function createUidPlan(ctx: TokenContext, args: { source: string; u
       for await (const msg of client.fetch(part.join(","), { uid: true, envelope: true, flags: true } as any, { uid: true })) {
         const from = addressList(msg.envelope?.from);
         const cand: Candidate = { uid: msg.uid, fromAddresses: from.addresses, fromNames: from.names, to: [], subject: msg.envelope?.subject || "", flags: [...((msg.flags as Set<string>) || [])] };
+        if (isHiddenSender(getHiddenSenders(ctx.userId, ctx.accountId), cand.fromAddresses)) continue;
         const why = protectionReason(cand, { receiptFiling: !!args.actions.fileReceipts });
         if (why) { protectedCounts[why] = (protectedCounts[why] || 0) + 1; continue; }
         eligible.push(msg.uid);
@@ -453,11 +457,13 @@ async function runApplyChunk(client: ImapFlow, job: Row, uids: number[]) {
     const wasSeen = new Map<number, boolean>();
     // The state before the change is written down first: if the chunk breaks off half way and runs again,
     // the original "read/unread" is still known (undo must not mark wrongly as read)
+    const hiddenPatterns = getHiddenSenders(job.user_id, job.account_id);
     const before = db.prepare("SELECT was_seen FROM bulk_job_items WHERE job_id = ? AND uid = ?");
     const pending = db.prepare("INSERT OR IGNORE INTO bulk_job_items (job_id, uid, new_uid, status, was_seen, info) VALUES (?, ?, NULL, 'pending', ?, NULL)");
     for (const uid of uids) {
       const c = current.get(uid);
       if (!c) { if (skip.run(job.id, uid, "no longer in the folder").changes) skipped++; continue; }
+      if (hiddenPatterns.length && isHiddenSender(hiddenPatterns, c.fromAddresses)) { if (skip.run(job.id, uid, "hidden sender").changes) skipped++; continue; }
       const why = protectionReason(c, { receiptFiling: !!actions.fileReceipts, readOnlyChange: isReadOnlyChange(actions) });
       if (why) { if (skip.run(job.id, uid, `protected: ${why}`).changes) skipped++; continue; }
       pending.run(job.id, uid, c.flags.includes("\\Seen") ? 1 : 0);

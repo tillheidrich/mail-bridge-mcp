@@ -160,3 +160,52 @@ export function setAccessLevel(userId: string, accountId: string, level: AccessL
   if (!ACCESS_LEVELS.includes(level)) throw new Error("Unknown access level");
   setSetting(userId, `access:${accountId}`, level);
 }
+
+// ---------------------------------------------------------------- address lists (dashboard only, never via MCP)
+
+import { parsePatterns } from "./mcp/addressRules.js";
+
+function readList(userId: string, key: string): string[] {
+  const raw = getSetting(userId, key);
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Mail from these senders is invisible to agents in this mailbox. */
+export function getHiddenSenders(userId: string, accountId: string): string[] {
+  return readList(userId, `hidden_senders:${accountId}`);
+}
+export function setHiddenSenders(userId: string, accountId: string, text: string): string[] {
+  const list = parsePatterns(text);
+  setSetting(userId, `hidden_senders:${accountId}`, JSON.stringify(list));
+  return list;
+}
+
+/** If not empty: drafts of this mailbox are only sent when every recipient matches. */
+export function getAllowedRecipients(userId: string, accountId: string): string[] {
+  return readList(userId, `allowed_recipients:${accountId}`);
+}
+export function setAllowedRecipients(userId: string, accountId: string, text: string): string[] {
+  const list = parsePatterns(text);
+  setSetting(userId, `allowed_recipients:${accountId}`, JSON.stringify(list));
+  return list;
+}
+
+/** Per-mailbox admin switches (dashboard only). All off by default. */
+export interface MailboxOptions { allowDelete: boolean; allowRawImap: boolean; allowAttachmentLinks: boolean }
+
+export function getMailboxOptions(userId: string, accountId: string): MailboxOptions {
+  const raw = getSetting(userId, `options:${accountId}`);
+  let o: any = {};
+  try { o = raw ? JSON.parse(raw) : {}; } catch { o = {}; }
+  return { allowDelete: o.allowDelete === true, allowRawImap: o.allowRawImap === true, allowAttachmentLinks: o.allowAttachmentLinks === true };
+}
+
+export function setMailboxOptions(userId: string, accountId: string, o: MailboxOptions): void {
+  setSetting(userId, `options:${accountId}`, JSON.stringify({ allowDelete: !!o.allowDelete, allowRawImap: !!o.allowRawImap, allowAttachmentLinks: !!o.allowAttachmentLinks }));
+}

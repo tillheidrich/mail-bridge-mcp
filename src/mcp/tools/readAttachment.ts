@@ -3,6 +3,7 @@ import type { Attachment } from "mailparser";
 import { getImapClient } from "../../imap/client.js";
 import { ATTACHMENT_FETCH_BYTES, MAX_BODY_CHARS, htmlToText, parseMessage } from "../../imap/parse.js";
 import { checkPermission } from "../permissions.js";
+import { hiddenFilter, assertVisible } from "../visibility.js";
 import type { TokenContext } from "../../types.js";
 
 /** Max. size of binary content (images, other files) returned as base64. */
@@ -169,9 +170,11 @@ export async function readAttachment(ctx: TokenContext, args: ReadAttachmentArgs
     const msg: any = await client.fetchOne(String(args.uid), {
       uid: true,
       size: true,
+      envelope: true,
       source: { maxLength: ATTACHMENT_FETCH_BYTES },
     } as any, { uid: true });
     if (!msg) throw new Error(`Message UID ${args.uid} not found`);
+    assertVisible(hiddenFilter(ctx.userId, ctx.accountId), msg.envelope?.from, args.uid);
     source = msg.source;
     size = msg.size ?? null;
   } finally {

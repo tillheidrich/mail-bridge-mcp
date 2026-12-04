@@ -69,6 +69,11 @@ export class FakeImap {
     for (const uid of this.uidsOf(range)) { const m = this.cur().msgs.get(uid); if (m) flags.forEach((x) => m.flags.delete(x)); }
     return true;
   }
+  async messageDelete(range: string, _o?: any) {
+    const f = this.cur();
+    for (const u of this.uidsOf(range)) f.msgs.delete(u);
+    return true;
+  }
   async messageMove(range: string, dest: string) {
     if (++this.moveCalls > this.failMoveAfter) throw new Error("simulated timeout");
     const src = this.cur();

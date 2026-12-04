@@ -1,6 +1,7 @@
 import { getImapClient } from "../../imap/client.js";
 import { assertNotDrafts, assertCanMove } from "../folders.js";
 import { checkPermission } from "../permissions.js";
+import { hiddenFilter, assertVisible } from "../visibility.js";
 import type { TokenContext } from "../../types.js";
 
 export const moveMessageDef = {
@@ -25,6 +26,9 @@ export async function moveMessage(ctx: TokenContext, args: { folder: string; uid
 
   const lock = await client.getMailboxLock(args.folder);
   try {
+    const msg: any = await client.fetchOne(String(args.uid), { uid: true, envelope: true }, { uid: true });
+    if (!msg) throw new Error(`Message UID ${args.uid} not found`);
+    assertVisible(hiddenFilter(ctx.userId, ctx.accountId), msg.envelope?.from, args.uid);
     await client.messageMove(String(args.uid), args.destination, { uid: true });
     return { success: true, message: `Moved message ${args.uid} to ${args.destination}` };
   } finally {

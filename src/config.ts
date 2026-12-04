@@ -46,6 +46,8 @@ export const config = {
   allowSignup: /^(1|true|yes)$/i.test(process.env.ALLOW_SIGNUP || ""),
   /** Mail Bridge: agents may only create drafts. Sending (scope mail:send) stays off unless ALLOW_SEND=true. */
   allowSend: /^(1|true|yes)$/i.test(process.env.ALLOW_SEND || ""),
+  /** Raw IMAP commands for agents (imap_command). Off unless ALLOW_RAW_IMAP=true AND switched on per mailbox in the dashboard. */
+  allowRawImap: /^(1|true|yes)$/i.test(process.env.ALLOW_RAW_IMAP || ""),
   /**
    * Number of reverse-proxy hops to trust for X-Forwarded-* (client IP for rate limiting, secure cookies).
    * Default: 1 when BASE_URL is https (typical: one nginx/caddy/traefik in front), else 0.
