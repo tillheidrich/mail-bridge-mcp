@@ -46,6 +46,8 @@ export class FakeImap {
   async search(c: any, _o: any) {
     let uids = [...this.cur().msgs.keys()];
     if (c && typeof c.uid === "string") { const allowed = new Set(this.uidsOf(c.uid)); uids = uids.filter((u) => allowed.has(u)); }
+    if (c && c.seen === false) uids = uids.filter((u) => !this.cur().msgs.get(u)!.flags.has("\\Seen"));
+    if (c && c.seen === true) uids = uids.filter((u) => this.cur().msgs.get(u)!.flags.has("\\Seen"));
     return uids;
   }
   async status(path: string, _q: any) {

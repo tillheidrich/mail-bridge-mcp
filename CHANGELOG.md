@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.8.0 (2026-12-04)
+
+- `preview_mark_all_read`: every unread mail of a mailbox becomes read with one approval (one plan per folder, grouped). Drafts are skipped, Trash and Spam only on request, `olderThanDays` keeps recent mail unread. Mail arriving after the preview stays unread; `undo_job` restores exactly the old unread state
+- Protection now separates "where mail lives" from "read status": marking as read alone also applies to invoices, contracts and starred mail (nothing moves, the star stays). Moving them stays forbidden. Standing rules keep the full protection
+- `preview_multi_bulk_action`: up to 40 bulk previews for one mailbox at once; empty plans are dropped
+- `apply_plan_group`: one approval starts all plans of a group; all plans are checked before any job starts
+- Migration 10: `bulk_plans.group_id`
+
 ## 2.7.0 (2026-12-04)
 
 - Receipts: `scan_receipts` finds invoices, credit notes, payment requests and order confirmations in a folder, rule-based and in memory (mail text and PDF text are read, then dropped). Total from labelled sum lines (not net, VAT, shipping or items), invoice and order number, vendor (display name on shop platforms, never a payment service such as Riverty or Klarna), date, "has a PDF", confidence and notes

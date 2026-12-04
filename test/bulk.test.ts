@@ -191,3 +191,72 @@ test("Jetpack in den Papierkorb: Ziel 'trash', Schutz greift, Rücknahme holt al
   assert.equal(inbox.length, 5);
   assert.equal(inbox.filter((m) => !m.flags.has("\\Seen")).length, 5, "Ungelesen-Status wiederhergestellt");
 });
+
+test("Nur gelesen markieren: Rechnungen und Sterne zählen mit, verschoben wird nichts davon", async () => {
+  const { bulk, imap, ctx } = await setup("readonly");
+  (await import("../src/db/database.js")).getDb().prepare("UPDATE bulk_jobs SET state = 'cancelled' WHERE state IN ('pending', 'running', 'paused')").run();
+  imap.add("INBOX", "shop@laden.example", "Ihre Rechnung 4711");
+  imap.add("INBOX", "shop@laden.example", "Angebot der Woche", ["\\Flagged"]);
+  const read = await bulk.previewBulkAction(ctx as any, { match: { fromExact: "shop@laden.example" }, actions: { markRead: true } });
+  assert.equal(read.inPlan, 2);
+  assert.deepEqual(read.protected, {});
+  const move = await bulk.previewBulkAction(ctx as any, { match: { fromExact: "shop@laden.example" }, actions: { markRead: true, moveTo: "archive" } });
+  assert.equal(move.inPlan, 0, "verschieben bleibt geschützt");
+  bulk.applyBulkAction(ctx as any, { planId: read.planId });
+  for (let i = 0; i < 5; i++) await bulk.tickJobs();
+  const inbox = [...imap.folders.get("INBOX")!.msgs.values()];
+  assert.ok(inbox.every((m) => m.flags.has("\\Seen")));
+  assert.ok(inbox.some((m) => m.flags.has("\\Flagged")), "Stern bleibt");
+});
+
+test("Alles gelesen: eine Freigabe für alle Ordner, Papierkorb bleibt, spätere Mails bleiben ungelesen, Rücknahme", async () => {
+  const { bulk, imap, ctx } = await setup("allread");
+  (await import("../src/db/database.js")).getDb().prepare("UPDATE bulk_jobs SET state = 'cancelled' WHERE state IN ('pending', 'running', 'paused')").run();
+  imap.add("INBOX", "a@x.example", "Ihre Rechnung 1");
+  imap.add("INBOX", "b@x.example", "Hallo Till", ["\\Flagged"]);
+  imap.add("INBOX", "c@x.example", "schon gelesen", ["\\Seen"]);
+  imap.add("Archive", "d@x.example", "alt 1");
+  imap.add("Archive", "e@x.example", "alt 2");
+  imap.add("Trash", "f@x.example", "weg");
+  const p = await bulk.previewMarkAllRead(ctx as any, {});
+  assert.equal(p.totalUnread, 4);
+  assert.deepEqual(p.plans.map((x: any) => [x.folder, x.unread]).sort(), [["Archive", 2], ["INBOX", 2]]);
+  imap.add("INBOX", "g@x.example", "kam nach der Vorschau");
+  const started = bulk.applyPlanGroup(ctx as any, { groupId: p.groupId! });
+  assert.equal(started.jobs.length, 2);
+  assert.throws(() => bulk.applyPlanGroup(ctx as any, { groupId: p.groupId! }), /already started/);
+  for (let i = 0; i < 10; i++) await bulk.tickJobs();
+  const unread = (f: string) => [...imap.folders.get(f)!.msgs.values()].filter((m) => !m.flags.has("\\Seen")).length;
+  assert.equal(unread("INBOX"), 1, "nur die neue Mail");
+  assert.equal(unread("Archive"), 0);
+  assert.equal(unread("Trash"), 1, "Papierkorb nur auf Wunsch");
+  for (const j of started.jobs) bulk.undoJob(ctx as any, { jobId: j.jobId, dryRun: false });
+  for (let i = 0; i < 10; i++) await bulk.tickJobs();
+  assert.equal(unread("INBOX"), 3);
+  assert.equal(unread("Archive"), 2);
+  assert.equal([...imap.folders.get("INBOX")!.msgs.values()].find((m) => m.subject === "schon gelesen")!.flags.has("\\Seen"), true, "vorher Gelesenes bleibt gelesen");
+
+  const other = await setup("allread-other");
+  assert.throws(() => other.bulk.applyPlanGroup(other.ctx as any, { groupId: p.groupId! }), /not found/);
+});
+
+test("Mehrere Massenaktionen in einer Freigabe; leere Pläne fallen weg", async () => {
+  const { bulk, imap, ctx } = await setup("multi");
+  (await import("../src/db/database.js")).getDb().prepare("UPDATE bulk_jobs SET state = 'cancelled' WHERE state IN ('pending', 'running', 'paused')").run();
+  for (let i = 0; i < 3; i++) imap.add("INBOX", "news@one.example", "Newsletter Eins");
+  for (let i = 0; i < 2; i++) imap.add("INBOX", "news@two.example", "Newsletter Zwei");
+  const p = await bulk.previewMultiBulkAction(ctx as any, { items: [
+    { label: "eins", match: { fromExact: "news@one.example" }, actions: { markRead: true, moveTo: "archive" } },
+    { label: "zwei", match: { fromExact: "news@two.example" }, actions: { moveTo: "trash" } },
+    { label: "leer", match: { fromExact: "nobody@none.example" }, actions: { markRead: true } },
+    { label: "kaputt", match: { seen: false }, actions: { markRead: true } },
+  ] });
+  assert.equal(p.totalInPlans, 5);
+  assert.match(p.items[3].error, /needs a sender/);
+  const s = bulk.applyPlanGroup(ctx as any, { groupId: p.groupId! });
+  assert.equal(s.jobs.length, 2);
+  for (let i = 0; i < 10; i++) await bulk.tickJobs();
+  assert.equal(imap.folders.get("Archive")!.msgs.size, 3);
+  assert.equal(imap.folders.get("Trash")!.msgs.size, 2);
+  assert.equal(imap.folders.get("INBOX")!.msgs.size, 0);
+});

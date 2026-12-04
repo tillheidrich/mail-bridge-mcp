@@ -66,7 +66,9 @@ export function matches(c: Candidate, m: BulkMatch): boolean {
 }
 
 /** Why a matching mail is left alone, or null. Protection always wins over a rule. */
-export function protectionReason(c: Candidate, opts: { receiptFiling?: boolean } = {}): string | null {
+export function protectionReason(c: Candidate, opts: { receiptFiling?: boolean; readOnlyChange?: boolean } = {}): string | null {
+  // Marking as read moves nothing and is undone exactly by undo_job: protection is about where mail lives
+  if (opts.readOnlyChange) return null;
   if (c.flags.includes("\\Flagged")) return "flagged";
   if (c.flags.includes("\\Draft")) return "draft";
   if (!opts.receiptFiling && RECEIPT_WORDS.test(c.subject || "")) return "looks_like_receipt_or_contract";
@@ -81,6 +83,11 @@ export function assertSpecific(m: BulkMatch): void {
   for (const s of [m.fromExact, m.fromContains, m.toContains, ...(m.subjectAll || []), ...(m.subjectAny || [])]) {
     if (s !== undefined && s.trim().length < 3) throw new Error("Match texts must be at least 3 characters long");
   }
+}
+
+/** Only "mark as read", no move: protection does not apply (see protectionReason). */
+export function isReadOnlyChange(a: BulkActions): boolean {
+  return !!a.markRead && !a.moveTo;
 }
 
 export function assertActions(a: BulkActions): void {

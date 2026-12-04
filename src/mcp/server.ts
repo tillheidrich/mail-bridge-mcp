@@ -19,7 +19,7 @@ import { listCalendarsTool, listEventsTool, createEventTool } from "./tools/cale
 import { getSignatureTool, setSignatureTool } from "./tools/signature.js";
 import { getThread } from "./tools/getThread.js";
 import { mailboxInventory, createFolder } from "./tools/inventory.js";
-import { previewBulkAction, applyBulkAction, getJob, listJobs, controlJob, undoJob, PLAN_MAX } from "./bulk.js";
+import { previewBulkAction, applyBulkAction, getJob, listJobs, controlJob, undoJob, PLAN_MAX, previewMarkAllRead, previewMultiBulkAction, applyPlanGroup } from "./bulk.js";
 import { createRule, updateRule, setRuleStateByAgent, listRules, listRuleRuns, previewRule } from "./rules.js";
 import { cancelQueued, listOutbox } from "./outbox.js";
 import { scanReceipts, listReceipts, getReceipt, setReceiptReview, previewReceiptFiling, applyReceiptFiling } from "../receipts/receipts.js";
@@ -211,7 +211,7 @@ export function createMcpServer(getCtx: () => TokenContext): McpServer {
   if (can("mail:modify")) server.tool(
     "preview_bulk_action",
     "Dry run for changing MANY mails at once (mark as read and/or move, e.g. to the Archive). Changes nothing: returns how many match, how many are protected " +
-      "(starred, drafts, anything that looks like an invoice or contract is never touched), a sample and a planId. " +
+      "(starred, drafts, anything that looks like an invoice or contract is never MOVED; marking as read alone applies to them too), a sample and a planId. " +
       "Show the result to the user; after their OK call apply_bulk_action with the planId. A match needs a sender or subject condition. " +
       `Up to ${PLAN_MAX} mails per plan; with 'limit' you can start with a small pilot.`,
     {
@@ -227,6 +227,52 @@ export function createMcpServer(getCtx: () => TokenContext): McpServer {
     },
     { title: "Preview bulk action", readOnlyHint: true, openWorldHint: false },
     tool("preview_bulk_action", getCtx, previewBulkAction),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "preview_mark_all_read",
+    "Dry run for 'inbox zero' on the unread counter: every unread mail of one mailbox (all folders except Drafts; Trash and Spam only with includeTrashAndSpam) " +
+      "becomes read. Read status only, nothing moves; invoices and starred mail are included and stay where they are. Returns a groupId with one plan per folder. " +
+      "Changes nothing; after the user's OK call apply_plan_group. Mail arriving later stays unread; undo_job restores exactly what was unread.",
+    {
+      account,
+      folders: z.array(folder).max(40).optional().describe("Only these folders (default: all)"),
+      includeTrashAndSpam: z.boolean().optional().default(false),
+      olderThanDays: z.number().int().min(1).max(3650).optional().describe("Only mail older than this, e.g. 14 to keep the last two weeks unread"),
+    },
+    { title: "Preview: mark all as read", readOnlyHint: true, openWorldHint: false },
+    tool("preview_mark_all_read", getCtx, previewMarkAllRead),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "preview_multi_bulk_action",
+    "Several bulk previews at once (e.g. one per sender or folder) for ONE mailbox, approved together: returns a groupId and per item the count, protected mails and a short sample. " +
+      "Same rules as preview_bulk_action. Changes nothing; after the user's OK call apply_plan_group.",
+    {
+      account,
+      items: z.array(z.object({
+        label: z.string().max(80).optional(),
+        folder: folder.optional().default("INBOX"),
+        match: bulkMatch,
+        actions: z.object({
+          markRead: z.boolean().optional(),
+          moveTo: z.string().max(500).optional().describe("'archive', 'trash' or a folder path"),
+        }),
+        limit: z.number().int().min(1).max(PLAN_MAX).optional().default(5000),
+        order: z.enum(["oldest", "newest"]).optional().default("oldest"),
+      })).min(1).max(40),
+    },
+    { title: "Preview several bulk actions", readOnlyHint: true, openWorldHint: false },
+    tool("preview_multi_bulk_action", getCtx, previewMultiBulkAction),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "apply_plan_group",
+    "Start all plans of a group (groupId from preview_mark_all_read or preview_multi_bulk_action) as background jobs, after the user agreed to that preview. " +
+      "Nothing is deleted; undo_job takes each job back.",
+    { groupId: z.string().min(10).max(40) },
+    { title: "Start plan group", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    tool("apply_plan_group", getCtx, async (ctx, a: { groupId: string }) => applyPlanGroup(ctx, a), false, false),
   );
 
   if (can("mail:modify")) server.tool(

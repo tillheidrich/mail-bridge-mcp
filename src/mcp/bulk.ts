@@ -9,7 +9,7 @@ import { checkPermission } from "./permissions.js";
 import { assertNotDrafts } from "./folders.js";
 import { audit } from "./audit.js";
 import {
-  matches, protectionReason, assertSpecific, assertActions, chunk,
+  matches, protectionReason, assertSpecific, assertActions, chunk, isReadOnlyChange,
   type BulkMatch, type BulkActions, type Candidate,
 } from "./bulkRules.js";
 
@@ -84,7 +84,7 @@ function imapCriteria(m: BulkMatch): Record<string, unknown> {
 
 export async function previewBulkAction(ctx: TokenContext, args: {
   folder?: string; match: BulkMatch; actions: BulkActions; limit?: number; order?: "oldest" | "newest";
-}) {
+}, groupId: string | null = null) {
   checkPermission(ctx.scopes, "mail:modify");
   assertSpecific(args.match);
   assertActions(args.actions);
@@ -121,7 +121,7 @@ export async function previewBulkAction(ctx: TokenContext, args: {
         };
         if (!matches(cand, args.match)) continue;
         matched++;
-        const why = protectionReason(cand);
+        const why = protectionReason(cand, { readOnlyChange: isReadOnlyChange(args.actions) });
         if (why) { protectedCounts[why] = (protectedCounts[why] || 0) + 1; continue; }
         eligible.push(cand.uid);
         if (sample.length < SAMPLE) {
@@ -132,11 +132,11 @@ export async function previewBulkAction(ctx: TokenContext, args: {
     eligible.sort((a, b) => a - b);
     const chosen = args.order === "newest" ? eligible.slice(-limit) : eligible.slice(0, limit);
     const planId = randomBytes(12).toString("base64url");
-    getDb().prepare(`INSERT INTO bulk_plans (id, user_id, account_id, source, uidvalidity, snapshot_max_uid, match_json, actions_json, dest, uids_json, matched, eligible, protected, expires_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    getDb().prepare(`INSERT INTO bulk_plans (id, user_id, account_id, source, uidvalidity, snapshot_max_uid, match_json, actions_json, dest, uids_json, matched, eligible, protected, expires_at, created_at, group_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       planId, ctx.userId, ctx.accountId, source, uidvalidity, snapshotMax, JSON.stringify(args.match), JSON.stringify(args.actions), dest,
       JSON.stringify(chosen), matched, chosen.length, Object.values(protectedCounts).reduce((a, b) => a + b, 0),
-      new Date(Date.now() + PLAN_TTL_MS).toISOString(), nowIso(),
+      new Date(Date.now() + PLAN_TTL_MS).toISOString(), nowIso(), groupId,
     );
     return {
       planId, account: getAccount(ctx.accountId)?.label, source, destination: dest,
@@ -201,6 +201,104 @@ export async function createUidPlan(ctx: TokenContext, args: { source: string; u
   } finally {
     lock.release();
   }
+}
+
+// ---------------------------------------------------------------- plan groups (one approval, several plans)
+
+const GROUP_MAX_PLANS = 40;
+
+function newGroupId(): string { return `g_${randomBytes(12).toString("base64url")}`; }
+
+/**
+ * Mark every unread mail of a mailbox as read: one plan per folder (split at PLAN_MAX), grouped for one approval.
+ * Changes nothing yet. Read status only: nothing is moved, protection does not apply, undo_job restores "unread".
+ * Drafts are skipped; Trash and Spam only when asked for.
+ */
+export async function previewMarkAllRead(ctx: TokenContext, args: { folders?: string[]; includeTrashAndSpam?: boolean; olderThanDays?: number }) {
+  checkPermission(ctx.scopes, "mail:modify");
+  const client = await clientFor(ctx.accountId);
+  const all: any[] = await client.list();
+  let folders = all.filter((f) => f.specialUse !== "\\Drafts" && !(f.flags instanceof Set && f.flags.has("\\Noselect")));
+  if (!args.includeTrashAndSpam) folders = folders.filter((f) => f.specialUse !== "\\Trash" && f.specialUse !== "\\Junk");
+  if (args.folders?.length) {
+    const wanted = new Set(args.folders);
+    const unknown = args.folders.filter((w) => !all.some((f) => f.path === w));
+    if (unknown.length) throw new Error(`Unknown folder(s): ${unknown.join(", ")}`);
+    folders = folders.filter((f) => wanted.has(f.path));
+  }
+  const before = args.olderThanDays ? new Date(Date.now() - args.olderThanDays * 86400_000) : null;
+  const groupId = newGroupId();
+  const plans: { planId: string; folder: string; unread: number }[] = [];
+  let total = 0;
+  const db = getDb();
+  for (const f of folders) {
+    const lock = await client.getMailboxLock(f.path, { readOnly: true });
+    try {
+      const uidvalidity = String((client.mailbox as any)?.uidValidity ?? "");
+      const crit: Record<string, unknown> = { seen: false };
+      if (before) crit.before = before;
+      const uids = (((await client.search(crit, { uid: true })) || []) as number[]).sort((a, b) => a - b);
+      if (!uids.length) continue;
+      for (const part of chunk(uids, PLAN_MAX)) {
+        if (plans.length >= GROUP_MAX_PLANS) throw new Error(`More than ${GROUP_MAX_PLANS} plans; name fewer folders`);
+        const planId = randomBytes(12).toString("base64url");
+        db.prepare(`INSERT INTO bulk_plans (id, user_id, account_id, source, uidvalidity, snapshot_max_uid, match_json, actions_json, dest, uids_json, matched, eligible, protected, expires_at, created_at, group_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, ?, ?, ?)`).run(
+          planId, ctx.userId, ctx.accountId, f.path, uidvalidity, part[part.length - 1], JSON.stringify({ unread: true, before: before?.toISOString().slice(0, 10) }),
+          JSON.stringify({ markRead: true }), JSON.stringify(part), part.length, part.length, new Date(Date.now() + PLAN_TTL_MS).toISOString(), nowIso(), groupId,
+        );
+        plans.push({ planId, folder: f.path, unread: part.length });
+        total += part.length;
+      }
+    } finally {
+      lock.release();
+    }
+  }
+  return {
+    groupId: plans.length ? groupId : null, account: getAccount(ctx.accountId)?.label, totalUnread: total, plans,
+    note: "Only the read status changes; nothing is moved or deleted. Invoices and starred mail are marked as read too (they stay where they are and keep their star). " +
+      "Mail that arrives after this preview stays unread. undo_job on each job restores exactly what was unread.",
+    next: plans.length ? "Show this to the user. Only after their OK call apply_plan_group with the groupId." : "Nothing unread.",
+    expiresInMinutes: PLAN_TTL_MS / 60000,
+  };
+}
+
+/** Several bulk previews in one go (e.g. a sorting plan for many senders), approved together with apply_plan_group. */
+export async function previewMultiBulkAction(ctx: TokenContext, args: { items: { folder?: string; match: BulkMatch; actions: BulkActions; limit?: number; order?: "oldest" | "newest"; label?: string }[] }) {
+  checkPermission(ctx.scopes, "mail:modify");
+  if (!args.items.length || args.items.length > GROUP_MAX_PLANS) throw new Error(`1 to ${GROUP_MAX_PLANS} items`);
+  const groupId = newGroupId();
+  const results: any[] = [];
+  for (const [i, item] of args.items.entries()) {
+    try {
+      const p = await previewBulkAction(ctx, item, groupId);
+      results.push({ item: i, label: item.label, planId: p.planId, source: p.source, destination: p.destination, matched: p.matched, inPlan: p.inPlan, protected: p.protected, sample: p.sample.slice(0, 3) });
+    } catch (e: any) {
+      results.push({ item: i, label: item.label, error: e?.message || String(e) });
+    }
+  }
+  const ok = results.filter((r) => r.planId && r.inPlan > 0);
+  // Plans without mail are dropped from the group, so the approval covers only real changes
+  for (const r of results) if (r.planId && r.inPlan === 0) getDb().prepare("DELETE FROM bulk_plans WHERE id = ?").run(r.planId);
+  return {
+    groupId: ok.length ? groupId : null, account: getAccount(ctx.accountId)?.label,
+    totalInPlans: ok.reduce((a, r) => a + r.inPlan, 0), items: results,
+    next: ok.length ? "Show this to the user. After their OK call apply_plan_group with the groupId (or apply_bulk_action for single plans)." : "Nothing to do.",
+  };
+}
+
+/** Start every plan of a group: one approval, one job per plan. All plans are checked before any job starts. */
+export function applyPlanGroup(ctx: TokenContext, args: { groupId: string }) {
+  checkPermission(ctx.scopes, "mail:modify");
+  if (!ctx.tokenId) throw new Error("This connection cannot start jobs");
+  const db = getDb();
+  const plans = db.prepare("SELECT * FROM bulk_plans WHERE group_id = ? AND user_id = ? ORDER BY created_at, rowid").all(args.groupId, ctx.userId) as Row[];
+  if (!plans.length || plans.some((p) => !ctx.accountIds.includes(p.account_id))) throw new Error("Plan group not found");
+  if (plans.some((p) => p.used)) throw new Error("This group was already started");
+  if (plans.some((p) => p.expires_at < nowIso())) throw new Error("This group has expired; make a new preview");
+  if (plans.some((p) => JSON.parse(p.actions_json).fileReceipts)) throw new Error("Receipt filing plans are started with apply_receipt_filing");
+  const jobs = db.transaction(() => plans.map((p) => ({ folder: p.source, ...applyBulkAction({ ...ctx, accountId: p.account_id }, { planId: p.id }) })))();
+  return { groupId: args.groupId, jobs, total: jobs.reduce((a, j) => a + j.total, 0), note: "Jobs run one after another in the background. list_jobs shows progress; undo_job takes each back." };
 }
 
 /** Reasons a job may not (or no longer) change this mailbox, or null. Fail closed. */
@@ -360,7 +458,7 @@ async function runApplyChunk(client: ImapFlow, job: Row, uids: number[]) {
     for (const uid of uids) {
       const c = current.get(uid);
       if (!c) { if (skip.run(job.id, uid, "no longer in the folder").changes) skipped++; continue; }
-      const why = protectionReason(c, { receiptFiling: !!actions.fileReceipts });
+      const why = protectionReason(c, { receiptFiling: !!actions.fileReceipts, readOnlyChange: isReadOnlyChange(actions) });
       if (why) { if (skip.run(job.id, uid, `protected: ${why}`).changes) skipped++; continue; }
       pending.run(job.id, uid, c.flags.includes("\\Seen") ? 1 : 0);
       wasSeen.set(uid, (before.get(job.id, uid) as Row).was_seen === 1);

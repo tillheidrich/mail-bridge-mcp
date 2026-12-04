@@ -332,6 +332,13 @@ const MIGRATIONS: ((db: Database.Database) => void)[] = [
       CREATE INDEX IF NOT EXISTS idx_receipts_loc ON receipts(account_id, folder, uid);
     `);
   },
+  // 10: plan groups: several bulk plans approved together (mark all as read, multi-folder sorting)
+  (db) => {
+    db.exec(`
+      ALTER TABLE bulk_plans ADD COLUMN group_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_bulk_plans_group ON bulk_plans(group_id);
+    `);
+  },
 ];
 
 export function getDb(): Database.Database {
