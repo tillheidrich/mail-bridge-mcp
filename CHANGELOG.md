@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.0 (2026-12-04)
+
+- Standing rules for new mail, run by the server every 5 minutes (`RULE_POLL_SECONDS`), independent of any chat or of the Mac
+- Agents propose (`create_rule`, `update_rule`), test (`preview_rule`: last N days, per week) and simulate (`set_rule_state` shadow) rules; they can pause and archive, but never activate
+- Only the user activates a rule in the dashboard, bound to the exact version shown; any change makes it a draft again; a rule that differs from its approved version pauses itself
+- A rule only acts on mail that arrives after activation (checkpoint per rule); UIDVALIDITY change restarts it without touching old UIDs; same protection as bulk actions
+- `list_rules`, `list_rule_runs`; dashboard card "Rules for new mail"; kill switch `DISABLE_RULES=true`
+
 ## 2.5.0 (2026-12-04)
 
 - Bulk actions: `preview_bulk_action` (dry run with exact count, protected mails, sample and a plan) and `apply_bulk_action` (one approval, then a background job). Actions: mark as read and/or move. Nothing is deleted; Trash, Spam and Drafts are not allowed as targets

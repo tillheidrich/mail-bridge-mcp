@@ -20,6 +20,7 @@ import { rateLimit } from "./rateLimit.js";
 import { sentLast24h } from "../mcp/sendBudget.js";
 import { listOutbox, cancelQueued } from "../mcp/outbox.js";
 import { listJobsForUser, controlJobById } from "../mcp/bulk.js";
+import { listRulesForUser, activateRule, setRuleStateByUser } from "../mcp/rules.js";
 import { portAllowed, IMAP_PORTS, SMTP_PORTS } from "../imap/hostCheck.js";
 import { langOf, tr, setLangCookie, locale, type Lang, type T } from "./i18n.js";
 import type { ImapAccount } from "../types.js";
@@ -131,6 +132,12 @@ const TOOL_LABEL: Record<string, [string, string]> = {
   undo_job: ["Rücknahme angestoßen", "Undo requested"],
   bulk_job_run: ["Massenaktion ausgeführt", "Bulk action ran"],
   bulk_undo_run: ["Rücknahme ausgeführt", "Undo ran"],
+  list_rules: ["Regeln gelesen", "Read rules"],
+  create_rule: ["Regel vorgeschlagen", "Proposed rule"],
+  update_rule: ["Regel geändert", "Changed rule"],
+  preview_rule: ["Regel simuliert", "Previewed rule"],
+  set_rule_state: ["Regelstatus geändert", "Changed rule state"],
+  list_rule_runs: ["Regelläufe gelesen", "Read rule runs"],
   triage_overview: ["Übersicht erstellt", "Built overview"],
   get_signature: ["Signatur gelesen", "Read signature"],
   set_signature: ["Signatur gespeichert", "Saved signature"],
@@ -288,6 +295,10 @@ router.get("/dashboard", requireLogin, (req, res) => {
   const sendDelay = getSendDelay(user.id);
   const outbox = listOutbox(user.id, undefined, 15);
   const jobs = listJobsForUser(user.id, 10);
+  const rules = listRulesForUser(user.id);
+  const RULESTATE: Record<string, [string, string]> = {
+    draft: ["Entwurf", "draft"], shadow: ["Simulation", "simulating"], active: ["aktiv", "active"], paused: ["pausiert", "paused"],
+  };
   const JOBSTATE: Record<string, [string, string]> = {
     pending: ["wartet", "waiting"], running: ["läuft", "running"], paused: ["angehalten", "paused"],
     done: ["fertig", "done"], failed: ["abgebrochen (Fehler)", "stopped (error)"], cancelled: ["abgebrochen", "cancelled"],
@@ -319,6 +330,33 @@ router.get("/dashboard", requireLogin, (req, res) => {
       <td>${escapeHtml(labelOf.get(j.account_id) || "")}<span class="sub">${escapeHtml(j.source)} ${escapeHtml(what)}</span></td>
       <td>${escapeHtml(pick(lang, JOBSTATE[j.state], j.state))}<span class="sub">${j.position}/${j.total} · ${t("ok", "ok")} ${j.ok} · ${t("übersprungen", "skipped")} ${j.skipped}${j.error ? " · " + escapeHtml(j.error) : ""}</span></td>
       <td class="actions">${buttons}${cancel}</td>
+    </tr>`;
+  }).join("");
+  const ruleRows = rules.map((r: any) => {
+    const m = JSON.parse(r.match_json || "{}");
+    const a = JSON.parse(r.actions_json || "{}");
+    const cond = [
+      m.fromExact ? `${t("Absender", "Sender")} = ${m.fromExact}` : "",
+      m.fromContains ? `${t("Absender enthält", "Sender contains")} „${m.fromContains}“` : "",
+      m.toContains ? `${t("An enthält", "To contains")} „${m.toContains}“` : "",
+      m.subjectAll?.length ? `${t("Betreff enthält alle", "Subject contains all")}: ${m.subjectAll.map((x: string) => `„${x}“`).join(", ")}` : "",
+      m.subjectAny?.length ? `${t("Betreff enthält eines", "Subject contains one of")}: ${m.subjectAny.map((x: string) => `„${x}“`).join(", ")}` : "",
+      m.subjectNone?.length ? `${t("Betreff ohne", "Subject without")}: ${m.subjectNone.map((x: string) => `„${x}“`).join(", ")}` : "",
+    ].filter(Boolean).join(" · ");
+    const act = [a.markRead ? t("als gelesen markieren", "mark as read") : "", r.dest ? `${t("verschieben nach", "move to")} ${r.dest}` : ""].filter(Boolean).join(t(" und ", " and "));
+    const form = (action: string, label: string, cls: string) =>
+      `<form method="POST" action="/rules/${r.id}/${action}">${csrf}<input type="hidden" name="version" value="${r.version}"><button class="${cls} btn-sm">${label}</button></form>`;
+    const buttons = [
+      r.state !== "active" ? form("activate", t(`Version ${r.version} aktivieren`, `Activate version ${r.version}`), "btn-primary") : "",
+      r.state === "active" || r.state === "shadow" ? form("pause", t("Pausieren", "Pause"), "btn-quiet") : "",
+      form("archive", t("Archivieren", "Archive"), "btn-danger"),
+    ].join("");
+    return `
+    <tr>
+      <td><strong>${escapeHtml(r.name)}</strong><span class="sub">${escapeHtml(labelOf.get(r.account_id) || "")} · ${escapeHtml(r.folder)} · v${r.version}</span></td>
+      <td>${escapeHtml(cond)}<span class="sub">→ ${escapeHtml(act)}</span></td>
+      <td>${escapeHtml(pick(lang, RULESTATE[r.state], r.state))}<span class="sub">${r.last_run_at ? fmtTime(lang, r.last_run_at) : t("noch nicht gelaufen", "not run yet")}${r.last_error ? " · " + escapeHtml(r.last_error) : ""}</span></td>
+      <td class="actions">${buttons}</td>
     </tr>`;
   }).join("");
   const mcpUrl = `${config.baseUrl}/mcp`;
@@ -445,6 +483,16 @@ router.get("/dashboard", requireLogin, (req, res) => {
         </form>
       </section>
     </div>
+
+    ${rules.length ? `<section class="card" aria-labelledby="rules-h">
+      <div class="section-head">
+        <h2 id="rules-h">${t("Regeln für neue Mails", "Rules for new mail")}</h2>
+        <p>${t("Agenten schlagen Regeln vor; wirksam werden sie erst, wenn du hier die angezeigte Version aktivierst. Jede spätere Änderung braucht eine neue Freigabe. Markierte Mails und alles, was nach Rechnung oder Vertrag aussieht, bleiben immer unberührt.", "Agents propose rules; they only take effect once you activate the version shown here. Every later change needs a new approval. Starred mails and anything that looks like an invoice or contract are never touched.")}</p>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th>${t("Regel", "Rule")}</th><th>${t("Bedingung → Aktion", "Condition → action")}</th><th>${t("Stand", "State")}</th><th></th></tr></thead>
+        <tbody>${ruleRows}</tbody></table></div>
+    </section>` : ""}
 
     ${jobs.length ? `<section class="card" aria-labelledby="jobs-h">
       <div class="section-head">
@@ -869,6 +917,31 @@ router.post("/settings", requireLogin, verifyCsrf, (req, res) => {
     d ? t(`Rücknahmefrist ${d} Sekunden.`, `Undo window ${d} seconds.`) : t("Keine Rücknahmefrist.", "No undo window."),
   ].join(" ");
   res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(msg)}`);
+});
+
+router.post("/rules/:id/:action", requireLogin, verifyCsrf, async (req, res) => {
+  const { t } = i18n(req);
+  const id = Number(req.params.id);
+  const action = String(req.params.action);
+  const version = Number(req.body.version);
+  let msg: string;
+  let ok = 1;
+  try {
+    if (!Number.isInteger(id) || !["activate", "pause", "archive"].includes(action)) return res.redirect("/dashboard");
+    if (action === "activate") {
+      const r = await activateRule(req.session.userId!, id, version);
+      msg = t(`Regel „${r.name}“ (Version ${r.version}) ist aktiv. Sie wirkt ab jetzt auf neue Mails.`, `Rule "${r.name}" (version ${r.version}) is active. It works on new mail from now on.`);
+    } else {
+      const r = setRuleStateByUser(req.session.userId!, id, action === "pause" ? "paused" : "archived");
+      msg = action === "pause" ? t(`Regel „${r.name}“ pausiert.`, `Rule "${r.name}" paused.`) : t(`Regel „${r.name}“ archiviert.`, `Rule "${r.name}" archived.`);
+    }
+  } catch (e: any) {
+    ok = 0;
+    msg = /changed in the meantime/.test(e?.message || "") ? t("Die Regel wurde inzwischen geändert. Bitte die neue Version prüfen.", "The rule was changed in the meantime. Please check the new version.")
+      : /read only/.test(e?.message || "") ? t("Das Postfach steht auf „Nur lesen“.", "The mailbox is set to read only.")
+      : t("Das ging nicht: ", "That did not work: ") + String(e?.message || "").slice(0, 120);
+  }
+  res.redirect(`/dashboard?ok=${ok}&test=${encodeURIComponent(msg)}`);
 });
 
 router.post("/jobs/:id/:action", requireLogin, verifyCsrf, (req, res) => {

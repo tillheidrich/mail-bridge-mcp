@@ -247,6 +247,56 @@ const MIGRATIONS: ((db: Database.Database) => void)[] = [
       );
     `);
   },
+  // 8: standing rules for new mail. Activated only by the user in the dashboard, bound to a version.
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS mail_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        match_json TEXT NOT NULL,
+        actions_json TEXT NOT NULL,
+        dest TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        state TEXT NOT NULL CHECK (state IN ('draft', 'shadow', 'active', 'paused', 'archived')),
+        approved_version INTEGER,
+        approved_hash TEXT,
+        approved_at TEXT,
+        checkpoint_uid INTEGER NOT NULL DEFAULT 0,
+        uidvalidity TEXT,
+        last_run_at TEXT,
+        last_error TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_mail_rules_user ON mail_rules(user_id, state);
+      CREATE TABLE IF NOT EXISTS mail_rule_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        rule_id INTEGER NOT NULL,
+        version INTEGER NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('shadow', 'active')),
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        from_uid INTEGER,
+        to_uid INTEGER,
+        matched INTEGER NOT NULL DEFAULT 0,
+        acted INTEGER NOT NULL DEFAULT 0,
+        protected INTEGER NOT NULL DEFAULT 0,
+        error TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_mail_rule_runs_rule ON mail_rule_runs(rule_id, id);
+      CREATE TABLE IF NOT EXISTS mail_rule_items (
+        run_id INTEGER NOT NULL,
+        uid INTEGER NOT NULL,
+        new_uid INTEGER,
+        was_seen INTEGER,
+        PRIMARY KEY (run_id, uid)
+      );
+    `);
+  },
 ];
 
 export function getDb(): Database.Database {
@@ -290,6 +340,10 @@ export function cleanupDb(): void {
   db.prepare("DELETE FROM send_ledger WHERE ts < datetime('now', '-2 days')").run();
   db.prepare("DELETE FROM send_confirmations WHERE expires_at < ? OR used = 1").run(now);
   db.prepare("DELETE FROM bulk_plans WHERE expires_at < ?").run(now);
+  // Rule runs without hits are only kept for a week; runs that changed mail for 180 days (undo reference)
+  db.prepare("DELETE FROM mail_rule_runs WHERE acted = 0 AND started_at < ?").run(new Date(Date.now() - 7 * 86400_000).toISOString());
+  db.prepare("DELETE FROM mail_rule_items WHERE run_id IN (SELECT id FROM mail_rule_runs WHERE started_at < ?)").run(new Date(Date.now() - 180 * 86400_000).toISOString());
+  db.prepare("DELETE FROM mail_rule_runs WHERE started_at < ?").run(new Date(Date.now() - 180 * 86400_000).toISOString());
   db.prepare("DELETE FROM send_queue WHERE state IN ('sent', 'failed', 'cancelled') AND created_at < datetime('now', '-30 days')").run();
   // Dynamic client registrations that never received a token within 7 days (registration spam)
   db.prepare(`

@@ -33,11 +33,19 @@ export class FakeImap {
   async getMailboxLock(path: string) {
     const f = this.folders.get(path);
     if (!f) throw new Error(`no folder ${path}`);
-    this.mailbox = { path, uidValidity: f.uidValidity, exists: f.msgs.size };
+    this.mailbox = { path, uidValidity: f.uidValidity, uidNext: f.uidNext, exists: f.msgs.size };
     return { release: () => {} };
   }
   private cur() { return this.folders.get(this.mailbox.path)!; }
-  async search(_c: any, _o: any) { return [...this.cur().msgs.keys()]; }
+  async search(c: any, _o: any) {
+    let uids = [...this.cur().msgs.keys()];
+    if (c && typeof c.uid === "string") { const allowed = new Set(this.uidsOf(c.uid)); uids = uids.filter((u) => allowed.has(u)); }
+    return uids;
+  }
+  async status(path: string, _q: any) {
+    const f = this.folders.get(path)!;
+    return { path, messages: f.msgs.size, uidNext: f.uidNext, uidValidity: f.uidValidity };
+  }
   async *fetch(range: string, _q: any, _o: any) {
     const f = this.cur();
     for (const uid of this.uidsOf(range)) {

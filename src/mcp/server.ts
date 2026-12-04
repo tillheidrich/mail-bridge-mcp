@@ -20,6 +20,7 @@ import { getSignatureTool, setSignatureTool } from "./tools/signature.js";
 import { getThread } from "./tools/getThread.js";
 import { mailboxInventory, createFolder } from "./tools/inventory.js";
 import { previewBulkAction, applyBulkAction, getJob, listJobs, controlJob, undoJob, PLAN_MAX } from "./bulk.js";
+import { createRule, updateRule, setRuleStateByAgent, listRules, listRuleRuns, previewRule } from "./rules.js";
 import { cancelQueued, listOutbox } from "./outbox.js";
 import { getAccessLevel, limitScopes, getSendConfirm, getSendDelay } from "../settings.js";
 import { getAccount } from "../imap/accounts.js";
@@ -258,6 +259,61 @@ export function createMcpServer(getCtx: () => TokenContext): McpServer {
     { jobId: z.number().int().positive(), action: z.enum(["pause", "resume", "cancel"]) },
     { title: "Control job", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     tool("control_job", getCtx, async (ctx, a: { jobId: number; action: "pause" | "resume" | "cancel" }) => controlJob(ctx, a), false, false),
+  );
+
+  const ruleActions = z.object({
+    markRead: z.boolean().optional().describe("Mark as read"),
+    moveTo: z.string().max(500).optional().describe("'archive' for the account's Archive folder, or a folder path"),
+  });
+
+  if (can("mail:modify")) server.tool(
+    "list_rules",
+    "Standing rules for new mail (state draft, shadow, active, paused), with version and last run.",
+    {},
+    { title: "List rules", readOnlyHint: true, openWorldHint: false },
+    tool("list_rules", getCtx, async (ctx) => listRules(ctx), false, false),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "create_rule",
+    "Propose a standing rule for NEW mail in one mailbox (e.g. mark Jetpack status mails as read and archive them). It starts as a draft and changes nothing. " +
+      "Only the user can activate it, in the dashboard; until then use preview_rule and set_rule_state 'shadow' (watches new mail without acting). " +
+      "Same protection as bulk actions. Be as narrow as possible: exact sender plus subject words.",
+    { account, name: z.string().min(3).max(80), folder: folder.optional().default("INBOX"), match: bulkMatch, actions: ruleActions },
+    { title: "Create rule (draft)", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    tool("create_rule", getCtx, createRule),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "update_rule",
+    "Change a rule. Every change is a new version and turns the rule back into a draft: it stops acting until the user approves the new version in the dashboard.",
+    { ruleId: z.number().int().positive(), name: z.string().min(3).max(80).optional(), match: bulkMatch.optional(), actions: ruleActions.optional() },
+    { title: "Change rule", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    tool("update_rule", getCtx, async (ctx, a: any) => updateRule(ctx, a), false, false),
+  );
+
+  if (can("mail:read")) server.tool(
+    "preview_rule",
+    "Read-only: what a rule would have caught in the last N days, how many are protected, and roughly how many per week. Changes nothing.",
+    { ruleId: z.number().int().positive(), days: z.number().int().min(1).max(365).optional().default(30) },
+    { title: "Preview rule", readOnlyHint: true, openWorldHint: false },
+    tool("preview_rule", getCtx, async (ctx, a: any) => previewRule(ctx, a), false, false),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "set_rule_state",
+    "Simulate ('shadow': watches new mail, reports what it would do, changes nothing), pause or archive a rule. Agents cannot activate rules; the user does that in the dashboard.",
+    { ruleId: z.number().int().positive(), state: z.enum(["shadow", "paused", "archived"]) },
+    { title: "Rule state", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    tool("set_rule_state", getCtx, async (ctx, a: any) => setRuleStateByAgent(ctx, a), false, false),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "list_rule_runs",
+    "Last runs of a rule: when, how many new mails matched, how many it changed (active) or would have changed (shadow: matched minus protected), errors.",
+    { ruleId: z.number().int().positive() },
+    { title: "Rule runs", readOnlyHint: true, openWorldHint: false },
+    tool("list_rule_runs", getCtx, async (ctx, a: any) => listRuleRuns(ctx, a), false, false),
   );
 
   if (can("mail:modify")) server.tool(

@@ -25,6 +25,8 @@ export function describeTarget(args: any): string | null {
   if (typeof args.queueId === "number") parts.push(`outbox=${args.queueId}`);
   if (typeof args.planId === "string") parts.push(`plan=${args.planId.slice(0, 8)}`);
   if (typeof args.jobId === "number") parts.push(`job=${args.jobId}`);
+  if (typeof args.ruleId === "number") parts.push(`rule=${args.ruleId}`);
+  if (typeof args.state === "string") parts.push(`state=${args.state}`);
   if (typeof args.action === "string") parts.push(`action=${args.action}`);
   if (typeof args.path === "string") parts.push(`path=${args.path.slice(0, 80)}`);
   if (typeof args.confirmToken === "string") parts.push("confirmed");

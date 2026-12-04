@@ -16,6 +16,7 @@ It is a remote [MCP](https://modelcontextprotocol.io/) server with its own OAuth
 - **Sending with a limit.** `send_draft` only sends messages that already sit in the Drafts folder and are marked as drafts. You set the daily limit in the dashboard (0 = unlimited). Sending is off server-wide until you set `ALLOW_SEND=true`.
 - **Confirm, undo, schedule.** By default `send_draft` first returns a preview and a one-time code; the mail only goes out when the agent calls again with that code after you said yes. A confirmed mail then waits 10 seconds in the outbox and can be taken back (`cancel_send` or the dashboard). `sendAt` schedules a mail up to 30 days ahead. Both settings can be changed or switched off in the dashboard.
 - **Tidy up thousands of mails with one approval.** `preview_bulk_action` shows exactly which mails a rule would mark as read or move (starred mails and anything that looks like an invoice or contract are protected); after one OK, `apply_bulk_action` runs it as a background job in chunks. Jobs can be paused, cancelled and undone, and continue after a restart. Nothing is ever deleted.
+- **Standing rules, approved by you.** Agents propose rules for new mail (e.g. "Jetpack status mails: mark as read, archive"), test them against the last weeks and let them run in simulation. A rule only acts once you activate the exact version in the dashboard; any later change needs a new approval. The server runs active rules every few minutes, without a chat open.
 - **Permissions per mailbox.** Per mailbox you choose what agents may do: read only, read and organise, up to drafts, or everything including sending. The stricter of mailbox and connection wins.
 - **Conversations and forwards.** `get_thread` reads a whole conversation from inbox and Sent, oldest first, without the quoted repeats. `create_draft` forwards a mail with its attachments. Logos embedded in signatures (as Apple Mail stores them) are sent as inline images, so Gmail and Outlook show them.
 - **Unsubscribe from newsletters.** Using the mail's `List-Unsubscribe` header: RFC 8058 one-click, or an unsubscribe mail as a draft.
@@ -88,7 +89,7 @@ An agent only sees the tools it has a permission for. You can change the mailbox
 
 ## Tools
 
-`list_accounts`, `mailbox_inventory`, `list_folders`, `create_folder`, `list_messages`, `read_message`, `get_thread`, `read_attachment`, `search_messages`, `triage_overview`, `move_message`, `flag_message`, `unsubscribe`, `preview_bulk_action`, `apply_bulk_action`, `list_jobs`, `get_job`, `control_job`, `undo_job`, `create_draft`, `send_draft`, `cancel_send`, `list_outbox`, `get_signature`, `set_signature`, `list_calendars`, `list_events`, `create_event`.
+`list_accounts`, `mailbox_inventory`, `list_folders`, `create_folder`, `list_messages`, `read_message`, `get_thread`, `read_attachment`, `search_messages`, `triage_overview`, `move_message`, `flag_message`, `unsubscribe`, `preview_bulk_action`, `apply_bulk_action`, `list_jobs`, `get_job`, `control_job`, `undo_job`, `list_rules`, `create_rule`, `update_rule`, `preview_rule`, `set_rule_state`, `list_rule_runs`, `create_draft`, `send_draft`, `cancel_send`, `list_outbox`, `get_signature`, `set_signature`, `list_calendars`, `list_events`, `create_event`.
 
 Suggested working rules for your agent: [skills/mail-assistant.md](skills/mail-assistant.md).
 
