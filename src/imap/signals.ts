@@ -19,11 +19,16 @@ export function authResults(headerValues: string[]): AuthResult | null {
   return { spf: pick("spf"), dkim: pick("dkim"), dmarc: pick("dmarc"), by };
 }
 
-/** A short verdict for the agent: "pass" only if DMARC passed, "fail" if anything failed. */
+/**
+ * A short verdict for the agent. DMARC decides when it is there (a real Amazon mail can show
+ * spf=permerror at the receiving provider and still pass DKIM and DMARC). Without DMARC, a hard
+ * SPF or DKIM fail counts as fail. Errors in the check itself (permerror, temperror) are not a fail.
+ */
 export function authVerdict(a: AuthResult | null): "pass" | "fail" | "unknown" {
   if (!a) return "unknown";
-  if ([a.spf, a.dkim, a.dmarc].some((v) => v === "fail" || v === "permerror" || v === "softfail")) return "fail";
   if (a.dmarc === "pass") return "pass";
+  if (a.dmarc === "fail") return "fail";
+  if (a.spf === "fail" || a.dkim === "fail") return "fail";
   return "unknown";
 }
 

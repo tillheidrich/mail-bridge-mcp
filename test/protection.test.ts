@@ -38,6 +38,9 @@ test("Signale: Absenderprüfung nur aus dem obersten Header, Links, Einladungen"
   assert.equal(authVerdict(a), "pass");
   assert.equal(authVerdict(authResults(["mx; spf=softfail; dmarc=fail"])), "fail");
   assert.equal(authVerdict(null), "unknown");
+  assert.equal(authVerdict(authResults(["strato.com; spf=permerror; dkim=pass; dmarc=pass"])), "pass", "echte Amazon-Mail: SPF-Fehler beim Anbieter, DMARC entscheidet");
+  assert.equal(authVerdict(authResults(["mx; spf=fail"])), "fail");
+  assert.equal(authVerdict(authResults(["mx; spf=permerror"])), "unknown");
   const links = extractLinks('<a href="https://shop.example/a?x=1&amp;y=2">x</a><a href="javascript:alert(1)">y</a>', "Siehe https://example.org/info. oder mailto:info@example.org");
   assert.deepEqual(links, ["https://shop.example/a?x=1&y=2", "https://example.org/info", "mailto:info@example.org"]);
   const inv = parseInvitations("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nSUMMARY:Abstimmung\\, Website\r\nDTSTART:20261210T090000Z\r\nDTEND:20261210T100000Z\r\nORGANIZER:mailto:kunde@example.org\r\nUID:abc\r\nEND:VEVENT\r\nEND:VCALENDAR");
