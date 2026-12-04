@@ -22,6 +22,7 @@ import { mailboxInventory, createFolder } from "./tools/inventory.js";
 import { previewBulkAction, applyBulkAction, getJob, listJobs, controlJob, undoJob, PLAN_MAX } from "./bulk.js";
 import { createRule, updateRule, setRuleStateByAgent, listRules, listRuleRuns, previewRule } from "./rules.js";
 import { cancelQueued, listOutbox } from "./outbox.js";
+import { scanReceipts, listReceipts, getReceipt, setReceiptReview, previewReceiptFiling, applyReceiptFiling } from "../receipts/receipts.js";
 import { getAccessLevel, limitScopes, getSendConfirm, getSendDelay } from "../settings.js";
 import { getAccount } from "../imap/accounts.js";
 import { resolveAccount } from "./accountResolve.js";
@@ -314,6 +315,86 @@ export function createMcpServer(getCtx: () => TokenContext): McpServer {
     { ruleId: z.number().int().positive() },
     { title: "Rule runs", readOnlyHint: true, openWorldHint: false },
     tool("list_rule_runs", getCtx, async (ctx, a: any) => listRuleRuns(ctx, a), false, false),
+  );
+
+  // ---------------------------------------------------------------- receipts
+  const receiptKind = z.enum(["invoice", "credit_note", "payment_request", "order_confirmation"]);
+
+  if (can("mail:read")) server.tool(
+    "scan_receipts",
+    "Find invoices, credit notes, payment requests and order confirmations in a folder (newest first) and record them for review. " +
+      "Read-only towards the mailbox: nothing is moved or marked as read. The server keeps only key data (vendor, invoice/order number, amount, date, where the mail is); " +
+      "mail text and PDFs stay in the mailbox. Recognition is rule-based: check low confidence and 'notes'. A payment service (Riverty, Klarna, PayPal) is never the vendor. " +
+      "Pages with cursor; call again with nextCursor until it is null.",
+    {
+      account,
+      folder: folder.optional().default("INBOX"),
+      since: isoDate.optional(), before: isoDate.optional(),
+      limit: z.number().int().min(1).max(1000).optional().default(300).describe("Mails looked at per call (envelopes)"),
+      cursor: z.number().int().positive().optional().describe("nextCursor of the previous call"),
+    },
+    { title: "Scan for receipts", readOnlyHint: true, openWorldHint: false },
+    tool("scan_receipts", getCtx, scanReceipts),
+  );
+
+  if (can("mail:read")) server.tool(
+    "list_receipts",
+    "Recorded receipts of this connection's mailboxes with sum per currency. Order confirmations with an invoice for the same order are hidden (includeSuperseded shows them). " +
+      "No reminders or due dates are kept.",
+    {
+      year: z.number().int().min(1990).max(2100).optional(),
+      review: z.enum(["new", "confirmed", "ignored"]).optional(),
+      kind: receiptKind.optional(),
+      includeSuperseded: z.boolean().optional().default(false),
+      limit: z.number().int().min(1).max(200).optional().default(50),
+      offset: z.number().int().min(0).optional().default(0),
+    },
+    { title: "List receipts", readOnlyHint: true, openWorldHint: false },
+    tool("list_receipts", getCtx, async (ctx, a: any) => listReceipts(ctx, a), false, false),
+  );
+
+  if (can("mail:read")) server.tool(
+    "get_receipt",
+    "One recorded receipt with where its mail is (folder, UID) to open it with read_message / read_attachment.",
+    { receiptId: z.number().int().positive() },
+    { title: "Receipt", readOnlyHint: true, openWorldHint: false },
+    tool("get_receipt", getCtx, async (ctx, a: any) => getReceipt(ctx, a), false, false),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "set_receipt_review",
+    "Mark a recorded receipt as confirmed (correct, to be filed), ignored (not a receipt) or new again, and correct fields the recognition got wrong. " +
+      "Only after the user checked it or told you so.",
+    {
+      receiptId: z.number().int().positive(),
+      review: z.enum(["new", "confirmed", "ignored"]),
+      vendor: z.string().max(80).optional(),
+      amount: z.string().max(12).optional().describe("Total, e.g. 51,50"),
+      currency: z.string().max(3).optional(),
+      invoiceNo: z.string().max(40).optional(),
+      date: isoDate.optional().describe("Invoice date"),
+      kind: receiptKind.optional(),
+    },
+    { title: "Review receipt", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    tool("set_receipt_review", getCtx, async (ctx, a: any) => setReceiptReview(ctx, a), false, false),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "preview_receipt_filing",
+    "Plan to move CONFIRMED receipts of one mailbox into Belege/<year> (one plan per source folder and year). Changes nothing. " +
+      "Show it to the user; after their OK call apply_receipt_filing for each planId. Starred mails stay where they are.",
+    { account, year: z.number().int().min(1990).max(2100).optional(), receiptIds: z.array(z.number().int().positive()).max(5000).optional() },
+    { title: "Plan receipt filing", readOnlyHint: true, openWorldHint: false },
+    tool("preview_receipt_filing", getCtx, previewReceiptFiling),
+  );
+
+  if (can("mail:modify")) server.tool(
+    "apply_receipt_filing",
+    "Start a planned receipt filing (planId from preview_receipt_filing) as a background job; creates Belege/<year> if missing. " +
+      "Only after the user agreed. Nothing is deleted; undo_job takes it back; get_job shows progress.",
+    { planId: z.string().min(10).max(40) },
+    { title: "File receipts", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    tool("apply_receipt_filing", getCtx, async (ctx, a: { planId: string }) => applyReceiptFiling(ctx, a), false, false),
   );
 
   if (can("mail:modify")) server.tool(

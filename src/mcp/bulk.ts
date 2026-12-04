@@ -151,6 +151,58 @@ export async function previewBulkAction(ctx: TokenContext, args: {
   }
 }
 
+/**
+ * Receipt metadata follows its mail when a job moves it (receipts only store where the mail is).
+ * Without a new UID from the server the location is unknown until the next scan finds it by Message-ID.
+ */
+function followReceipt(accountId: string, from: string, uid: number, to: string, newUid: number | null, what: "filed" | "moved" | "unfiled") {
+  const filed = what === "filed" ? nowIso() : what === "unfiled" ? null : undefined;
+  const sql = filed === undefined
+    ? "UPDATE receipts SET folder = ?, uid = ?, updated_at = ? WHERE account_id = ? AND folder = ? AND uid = ?"
+    : "UPDATE receipts SET folder = ?, uid = ?, updated_at = ?, filed_at = ? WHERE account_id = ? AND folder = ? AND uid = ?";
+  const params = filed === undefined
+    ? [to, newUid ?? -1, nowIso(), accountId, from, uid]
+    : [to, newUid ?? -1, nowIso(), filed, accountId, from, uid];
+  getDb().prepare(sql).run(...params);
+}
+
+/**
+ * A plan for exactly these UIDs (used by receipt filing). Same rules as a preview: bound to UIDVALIDITY,
+ * flagged mail and drafts stay where they are, expires after 60 minutes, single use.
+ */
+export async function createUidPlan(ctx: TokenContext, args: { source: string; uids: number[]; dest: string; actions: BulkActions; label: Record<string, unknown> }) {
+  checkPermission(ctx.scopes, "mail:modify");
+  const client = await clientFor(ctx.accountId);
+  if (!client.capabilities.has("MOVE")) throw new Error("This server has no IMAP MOVE; nothing is moved there");
+  const lock = await client.getMailboxLock(args.source, { readOnly: true });
+  try {
+    const mailbox: any = client.mailbox;
+    const uidvalidity = String(mailbox?.uidValidity ?? "");
+    const eligible: number[] = [];
+    const protectedCounts: Record<string, number> = {};
+    for (const part of chunk(args.uids, 500)) {
+      for await (const msg of client.fetch(part.join(","), { uid: true, envelope: true, flags: true } as any, { uid: true })) {
+        const from = addressList(msg.envelope?.from);
+        const cand: Candidate = { uid: msg.uid, fromAddresses: from.addresses, fromNames: from.names, to: [], subject: msg.envelope?.subject || "", flags: [...((msg.flags as Set<string>) || [])] };
+        const why = protectionReason(cand, { receiptFiling: !!args.actions.fileReceipts });
+        if (why) { protectedCounts[why] = (protectedCounts[why] || 0) + 1; continue; }
+        eligible.push(msg.uid);
+      }
+    }
+    eligible.sort((a, b) => a - b);
+    const planId = randomBytes(12).toString("base64url");
+    getDb().prepare(`INSERT INTO bulk_plans (id, user_id, account_id, source, uidvalidity, snapshot_max_uid, match_json, actions_json, dest, uids_json, matched, eligible, protected, expires_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      planId, ctx.userId, ctx.accountId, args.source, uidvalidity, eligible.length ? eligible[eligible.length - 1] : 0, JSON.stringify(args.label),
+      JSON.stringify(args.actions), args.dest, JSON.stringify(eligible), args.uids.length, eligible.length,
+      Object.values(protectedCounts).reduce((a, b) => a + b, 0), new Date(Date.now() + PLAN_TTL_MS).toISOString(), nowIso(),
+    );
+    return { planId, source: args.source, destination: args.dest, requested: args.uids.length, inPlan: eligible.length, notFound: args.uids.length - eligible.length - Object.values(protectedCounts).reduce((a, b) => a + b, 0), protected: protectedCounts };
+  } finally {
+    lock.release();
+  }
+}
+
 /** Reasons a job may not (or no longer) change this mailbox, or null. Fail closed. */
 export function jobBlocker(job: Row): string | null {
   if (/^(1|true|yes)$/i.test(process.env.DISABLE_BULK_JOBS || "")) return "bulk jobs are switched off on the server (DISABLE_BULK_JOBS)";
@@ -164,7 +216,7 @@ export function jobBlocker(job: Row): string | null {
   return null;
 }
 
-export function applyBulkAction(ctx: TokenContext, args: { planId: string }) {
+export function applyBulkAction(ctx: TokenContext, args: { planId: string }, internal: { receiptFiling?: boolean } = {}) {
   checkPermission(ctx.scopes, "mail:modify");
   if (!ctx.tokenId) throw new Error("This connection cannot start jobs");
   const db = getDb();
@@ -174,6 +226,8 @@ export function applyBulkAction(ctx: TokenContext, args: { planId: string }) {
     if (plan.used) throw new Error("This plan was already started");
     if (plan.expires_at < nowIso()) throw new Error("This plan has expired; make a new preview");
     if (getAccessLevel(ctx.userId, plan.account_id) === "read") throw new Error("This mailbox is set to read only");
+    const planActions = JSON.parse(plan.actions_json) as BulkActions;
+    if (!!planActions.fileReceipts !== !!internal.receiptFiling) throw new Error(planActions.fileReceipts ? "This is a receipt filing plan; start it with apply_receipt_filing" : "Plan not found");
     const uids = JSON.parse(plan.uids_json) as number[];
     if (uids.length === 0) throw new Error("The plan contains no messages");
     db.prepare("UPDATE bulk_plans SET used = 1 WHERE id = ?").run(plan.id);
@@ -306,7 +360,7 @@ async function runApplyChunk(client: ImapFlow, job: Row, uids: number[]) {
     for (const uid of uids) {
       const c = current.get(uid);
       if (!c) { if (skip.run(job.id, uid, "no longer in the folder").changes) skipped++; continue; }
-      const why = protectionReason(c);
+      const why = protectionReason(c, { receiptFiling: !!actions.fileReceipts });
       if (why) { if (skip.run(job.id, uid, `protected: ${why}`).changes) skipped++; continue; }
       pending.run(job.id, uid, c.flags.includes("\\Seen") ? 1 : 0);
       wasSeen.set(uid, (before.get(job.id, uid) as Row).was_seen === 1);
@@ -325,6 +379,7 @@ async function runApplyChunk(client: ImapFlow, job: Row, uids: number[]) {
       const map: Map<number, number> | undefined = res.uidMap;
       for (const uid of work) {
         record.run(job.id, uid, map?.get(uid) ?? null, "ok", wasSeen.get(uid) ? 1 : 0, map?.get(uid) ? null : "moved; server gave no new UID (undo cannot move this one back)");
+        followReceipt(job.account_id, job.source, uid, job.dest, map?.get(uid) ?? null, actions.fileReceipts ? "filed" : "moved");
         ok++;
       }
     } else {
@@ -358,7 +413,11 @@ async function runUndoChunk(client: ImapFlow, job: Row, items: { uid: number; ba
     if (job.dest) {
       const res: any = await client.messageMove(work.map((i) => i.uid).join(","), job.dest, { uid: true });
       if (!res) throw new Error("MOVE was refused by the server");
-      for (const i of work) { record.run(job.id, i.uid, res.uidMap?.get(i.uid) ?? null, "ok", null, null); ok++; }
+      for (const i of work) {
+        record.run(job.id, i.uid, res.uidMap?.get(i.uid) ?? null, "ok", null, null);
+        followReceipt(job.account_id, job.source, i.uid, job.dest, res.uidMap?.get(i.uid) ?? null, "unfiled");
+        ok++;
+      }
     } else {
       for (const i of work) { record.run(job.id, i.uid, null, "ok", null, null); ok++; }
     }

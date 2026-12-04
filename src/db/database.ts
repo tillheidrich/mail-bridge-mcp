@@ -297,6 +297,41 @@ const MIGRATIONS: ((db: Database.Database) => void)[] = [
       );
     `);
   },
+  // 9: receipts. Metadata only (a few hundred bytes per receipt); the mail and the PDF stay in IMAP.
+  // No text, no IBAN, no address, no due date. Amounts in cents.
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS receipts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        uid INTEGER NOT NULL,
+        uidvalidity TEXT,
+        message_id TEXT NOT NULL,
+        mail_date TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('invoice', 'credit_note', 'payment_request', 'order_confirmation')),
+        vendor TEXT,
+        vendor_domain TEXT,
+        invoice_no TEXT,
+        order_no TEXT,
+        doc_date TEXT NOT NULL,
+        amount_cents INTEGER,
+        currency TEXT,
+        has_pdf INTEGER NOT NULL DEFAULT 0,
+        confidence REAL NOT NULL,
+        notes TEXT,
+        review TEXT NOT NULL DEFAULT 'new' CHECK (review IN ('new', 'confirmed', 'ignored')),
+        corrected INTEGER NOT NULL DEFAULT 0,
+        filed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (account_id, message_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_receipts_user ON receipts(user_id, doc_date);
+      CREATE INDEX IF NOT EXISTS idx_receipts_loc ON receipts(account_id, folder, uid);
+    `);
+  },
 ];
 
 export function getDb(): Database.Database {
@@ -345,6 +380,8 @@ export function cleanupDb(): void {
   db.prepare("DELETE FROM mail_rule_items WHERE run_id IN (SELECT id FROM mail_rule_runs WHERE started_at < ?)").run(new Date(Date.now() - 180 * 86400_000).toISOString());
   db.prepare("DELETE FROM mail_rule_runs WHERE started_at < ?").run(new Date(Date.now() - 180 * 86400_000).toISOString());
   db.prepare("DELETE FROM send_queue WHERE state IN ('sent', 'failed', 'cancelled') AND created_at < datetime('now', '-30 days')").run();
+  // Receipt metadata is kept 10 full years after the document date (retention for tax documents), then removed
+  db.prepare("DELETE FROM receipts WHERE doc_date < ?").run(`${new Date().getFullYear() - 11}-01-01`);
   // Dynamic client registrations that never received a token within 7 days (registration spam)
   db.prepare(`
     DELETE FROM oauth_clients

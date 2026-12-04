@@ -15,8 +15,9 @@ In the SQLite database in the volume `/app/data`:
 - OAuth clients, authorisation codes and tokens, each only as a hash
 - settings (signature, aliases, sender name, send limit) and a send ledger for the daily limit
 - the activity log: time, tool, mailbox, folder and UID. No subjects, no content. Entries older than 90 days are deleted.
+- receipt metadata found by `scan_receipts`: mailbox, folder, UID, Message-ID, dates, kind, vendor name and domain, invoice and order number, amount, currency, "has a PDF", confidence, review state. A few hundred bytes per receipt, kept until 10 full years after the document date, removed with the mailbox.
 
-**Mail is not stored.** Every call fetches data live from the mail provider.
+**Mail is not stored.** Every call fetches data live from the mail provider. Receipt recognition reads mail and PDF in memory and keeps only the fields above: no text, no PDF, no IBAN or account number, no address, no due date. The CSV and the ZIP of PDFs in the dashboard are built from IMAP while you download them and never written to the server's disk.
 
 ## Who may do what
 
@@ -54,6 +55,7 @@ A mail can contain text meant to steer an agent. This cannot be prevented reliab
 - The outbox stores only references (mailbox, draft UID, send time), never mail content. Before a queued mail goes out the server checks again that the connection is not revoked, still has `mail:send`, may use the mailbox, and that the mailbox still allows sending. A mail that was being sent during a restart is marked failed and never retried automatically.
 - Bulk actions store only UIDs, folder names, counts and the user's match rule, never subjects or content (the preview sample goes to the agent and is not stored). A plan is the exact UID set seen in the preview, bound to UIDVALIDITY, valid once for 60 minutes. Jobs re-check the connection, the mailbox permission and UIDVALIDITY before every chunk and stop on any doubt. Only "mark as read" and IMAP MOVE are used; without MOVE nothing is moved. `DISABLE_BULK_JOBS=true` is a kill switch.
 - Rules: an agent token can create, change, simulate, pause and archive rules, never activate them. Activation is a dashboard action of the logged-in user (session + CSRF) bound to the version number shown; the server stores a hash of the approved definition and pauses the rule if the stored definition ever differs. Rules see only mail newer than their checkpoint and keep the bulk protections. `DISABLE_RULES=true` is a kill switch.
+- Receipt filing uses the bulk job machinery with one difference: invoice words do not protect, because the only target is `Belege/<year>`; starred mail still stays. A filing plan can only be started with `apply_receipt_filing`, not as a normal bulk action. Only receipts the user confirmed are filed. Payment services named in a mail (Riverty, Klarna, PayPal) are never taken as the vendor.
 - A host's tool approval and the bridge's own checks are separate layers: one approval of `apply_bulk_action` starts one bounded job, it is not a standing permission.
 - The MCP endpoint is stateless (no server-side sessions); every request is authorised by its own bearer token. Heavy parsers (PDF, large attachments) have per-request limits but no global concurrency cap yet.
 - OAuth: refresh tokens rotate, but reuse of an old refresh token does not yet revoke the whole token family, and a reused authorisation code does not revoke tokens issued earlier.

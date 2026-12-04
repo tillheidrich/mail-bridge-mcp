@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.0 (2026-12-04)
+
+- Receipts: `scan_receipts` finds invoices, credit notes, payment requests and order confirmations in a folder, rule-based and in memory (mail text and PDF text are read, then dropped). Total from labelled sum lines (not net, VAT, shipping or items), invoice and order number, vendor (display name on shop platforms, never a payment service such as Riverty or Klarna), date, "has a PDF", confidence and notes
+- Only metadata is kept (migration 9, `receipts`); no text, PDF, IBAN, address or due date. Kept until 10 full years after the document date; removed with the mailbox
+- `list_receipts` (sum per currency, order confirmations hidden once the invoice for the same order is there), `get_receipt`, `set_receipt_review` (confirm, ignore, correct fields)
+- `preview_receipt_filing` and `apply_receipt_filing`: confirmed receipts go to `Belege/<year>` as an undoable bulk job; invoice words do not protect there, starred mail still does; folders are created when the job starts
+- Receipt locations follow bulk moves and undo
+- Dashboard card "Receipts": per year count, CSV export and a ZIP of the confirmed receipts' PDFs, both built from IMAP during the download; confirm or dismiss new receipts
+- No reminders and no due-date warnings, on purpose
+
 ## 2.6.1 (2026-12-04)
 
 - Bulk actions and rules may now move mail to Trash (`moveTo: "trash"` finds the account's Trash folder). It is still an IMAP MOVE: nothing is expunged, `undo_job` brings the mails back as long as they are in Trash. Spam and Drafts stay forbidden as targets; protection (starred, invoice and contract words) applies as before

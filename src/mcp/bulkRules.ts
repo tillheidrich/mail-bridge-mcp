@@ -25,6 +25,8 @@ export interface BulkActions {
   markRead?: boolean;
   /** "archive" (the account's Archive folder) or a folder path */
   moveTo?: string;
+  /** Internal, only set by receipt filing: invoice words do not protect (the target is the receipts folder) */
+  fileReceipts?: boolean;
 }
 
 export interface Candidate {
@@ -64,10 +66,10 @@ export function matches(c: Candidate, m: BulkMatch): boolean {
 }
 
 /** Why a matching mail is left alone, or null. Protection always wins over a rule. */
-export function protectionReason(c: Candidate): string | null {
+export function protectionReason(c: Candidate, opts: { receiptFiling?: boolean } = {}): string | null {
   if (c.flags.includes("\\Flagged")) return "flagged";
   if (c.flags.includes("\\Draft")) return "draft";
-  if (RECEIPT_WORDS.test(c.subject || "")) return "looks_like_receipt_or_contract";
+  if (!opts.receiptFiling && RECEIPT_WORDS.test(c.subject || "")) return "looks_like_receipt_or_contract";
   return null;
 }
 

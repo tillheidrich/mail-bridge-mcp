@@ -84,6 +84,8 @@ export function deleteAccount(id: string, userId: string): boolean {
     db.prepare("UPDATE bulk_jobs SET state = 'cancelled', error = 'mailbox removed' WHERE account_id = ? AND state IN ('pending', 'running', 'paused')").run(id);
     db.prepare("DELETE FROM bulk_plans WHERE account_id = ?").run(id);
     db.prepare("UPDATE mail_rules SET state = 'archived', last_error = 'mailbox removed' WHERE account_id = ?").run(id);
+    // Receipt metadata of this mailbox goes too (the mails themselves are in the mailbox, not here)
+    db.prepare("DELETE FROM receipts WHERE account_id = ?").run(id);
     return true;
   })();
 }

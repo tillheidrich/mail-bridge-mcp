@@ -1,5 +1,5 @@
 /** Tiny in-memory IMAP stand-in for job tests: folders, UIDs, UIDVALIDITY, flags, MOVE with UID map. */
-export interface FakeMsg { uid: number; flags: Set<string>; from: string; subject: string }
+export interface FakeMsg { uid: number; flags: Set<string>; from: string; subject: string; source?: Buffer; messageId?: string; date?: Date }
 export interface FakeFolder { uidValidity: bigint; uidNext: number; msgs: Map<number, FakeMsg>; specialUse?: string }
 
 export class FakeImap {
@@ -12,11 +12,17 @@ export class FakeImap {
   addFolder(path: string, specialUse?: string, uidValidity = 1000n) {
     this.folders.set(path, { uidValidity, uidNext: 1, msgs: new Map(), specialUse });
   }
-  add(path: string, from: string, subject: string, flags: string[] = []) {
+  add(path: string, from: string, subject: string, flags: string[] = [], extra: { source?: Buffer; messageId?: string; date?: Date } = {}) {
     const f = this.folders.get(path)!;
     const uid = f.uidNext++;
-    f.msgs.set(uid, { uid, flags: new Set(flags), from, subject });
+    f.msgs.set(uid, { uid, flags: new Set(flags), from, subject, ...extra });
     return uid;
+  }
+  async mailboxCreate(path: string) { if (!this.folders.has(path)) this.addFolder(path, undefined, BigInt(5000 + this.folders.size)); return { path, created: true }; }
+  async mailboxSubscribe(_path: string) { return true; }
+  async fetchOne(uid: string, _q: any, _o: any) {
+    const m = this.cur().msgs.get(Number(uid));
+    return m ? { uid: m.uid, source: m.source } : false;
   }
   private uidsOf(range: string): number[] {
     const out: number[] = [];
@@ -50,7 +56,7 @@ export class FakeImap {
     const f = this.cur();
     for (const uid of this.uidsOf(range)) {
       const m = f.msgs.get(uid);
-      if (m) yield { uid, flags: new Set(m.flags), envelope: { from: [{ address: m.from, name: "" }], to: [], subject: m.subject, date: new Date() } };
+      if (m) yield { uid, flags: new Set(m.flags), size: m.source?.length ?? 1000, bodyStructure: null, envelope: { from: [{ address: m.from, name: "" }], to: [], subject: m.subject, date: m.date ?? new Date(), messageId: m.messageId } };
     }
   }
   async messageFlagsAdd(range: string, flags: string[]) {

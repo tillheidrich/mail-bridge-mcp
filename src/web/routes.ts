@@ -21,6 +21,8 @@ import { sentLast24h } from "../mcp/sendBudget.js";
 import { listOutbox, cancelQueued } from "../mcp/outbox.js";
 import { listJobsForUser, controlJobById } from "../mcp/bulk.js";
 import { listRulesForUser, activateRule, setRuleStateByUser } from "../mcp/rules.js";
+import { receiptRowsForUser, receiptsCsv, receiptPdfs } from "../receipts/receipts.js";
+import { ZipStream } from "../receipts/zip.js";
 import { portAllowed, IMAP_PORTS, SMTP_PORTS } from "../imap/hostCheck.js";
 import { langOf, tr, setLangCookie, locale, type Lang, type T } from "./i18n.js";
 import type { ImapAccount } from "../types.js";
@@ -138,6 +140,12 @@ const TOOL_LABEL: Record<string, [string, string]> = {
   preview_rule: ["Regel simuliert", "Previewed rule"],
   set_rule_state: ["Regelstatus geändert", "Changed rule state"],
   list_rule_runs: ["Regelläufe gelesen", "Read rule runs"],
+  scan_receipts: ["Belege gesucht", "Scanned for receipts"],
+  list_receipts: ["Belege aufgelistet", "Listed receipts"],
+  get_receipt: ["Beleg gelesen", "Read receipt"],
+  set_receipt_review: ["Beleg geprüft", "Reviewed receipt"],
+  preview_receipt_filing: ["Ablage von Belegen geplant", "Planned receipt filing"],
+  apply_receipt_filing: ["Belege abgelegt", "Filed receipts"],
   triage_overview: ["Übersicht erstellt", "Built overview"],
   get_signature: ["Signatur gelesen", "Read signature"],
   set_signature: ["Signatur gespeichert", "Saved signature"],
@@ -296,6 +304,25 @@ router.get("/dashboard", requireLogin, (req, res) => {
   const outbox = listOutbox(user.id, undefined, 15);
   const jobs = listJobsForUser(user.id, 10);
   const rules = listRulesForUser(user.id);
+  const labelOfReceipt = (id: string) => accounts.find((a) => a.id === id)?.label || "";
+  const receiptRows = receiptRowsForUser(user.id);
+  const receiptYears = [...new Set(receiptRows.map((r: any) => Number(r.doc_date.slice(0, 4))))].sort((a, b) => b - a).slice(0, 6);
+  const KIND: Record<string, [string, string]> = { invoice: ["Rechnung", "Invoice"], credit_note: ["Gutschrift", "Credit note"], payment_request: ["Zahlungsaufforderung", "Payment request"], order_confirmation: ["Bestellbestätigung", "Order confirmation"] };
+  const fmtMoney = (c: number | null, cur: string | null) => c == null ? "–" : `${(c / 100).toLocaleString(lang === "de" ? "de-DE" : "en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cur || ""}`;
+  const receiptYearRows = receiptYears.map((y) => {
+    const rs = receiptRows.filter((r: any) => r.doc_date.startsWith(String(y)) && r.review !== "ignored");
+    const open = rs.filter((r: any) => r.review === "new").length;
+    return `<tr><td><strong>${y}</strong></td><td>${rs.length}<span class="sub">${open} ${t("ungeprüft", "to review")}</span></td>
+      <td class="actions"><a class="btn btn-quiet btn-sm" href="/receipts/${y}.csv">CSV</a> <a class="btn btn-quiet btn-sm" href="/receipts/${y}.zip">${t("PDFs (ZIP)", "PDFs (ZIP)")}</a></td></tr>`;
+  }).join("");
+  const receiptNewRows = receiptRows.filter((r: any) => r.review === "new").slice(0, 15).map((r: any) => `
+    <tr>
+      <td>${escapeHtml(r.doc_date)}<span class="sub">${escapeHtml(labelOfReceipt(r.account_id))}</span></td>
+      <td><strong>${escapeHtml(r.vendor || "?")}</strong><span class="sub">${escapeHtml(pick(lang, KIND[r.kind], r.kind))}${r.invoice_no ? " · " + escapeHtml(r.invoice_no) : ""}${r.has_pdf ? " · PDF" : ""}</span></td>
+      <td>${escapeHtml(fmtMoney(r.amount_cents, r.currency))}<span class="sub">${t("Sicherheit", "Confidence")} ${Math.round(r.confidence * 100)} %</span></td>
+      <td class="actions"><form method="POST" action="/receipts/${r.id}/confirmed">${csrf}<button class="btn-primary btn-sm">${t("Stimmt", "Correct")}</button></form>
+        <form method="POST" action="/receipts/${r.id}/ignored">${csrf}<button class="btn-quiet btn-sm">${t("Kein Beleg", "Not a receipt")}</button></form></td>
+    </tr>`).join("");
   const RULESTATE: Record<string, [string, string]> = {
     draft: ["Entwurf", "draft"], shadow: ["Simulation", "simulating"], active: ["aktiv", "active"], paused: ["pausiert", "paused"],
   };
@@ -492,6 +519,19 @@ router.get("/dashboard", requireLogin, (req, res) => {
       <div class="scroll"><table>
         <thead><tr><th>${t("Regel", "Rule")}</th><th>${t("Bedingung → Aktion", "Condition → action")}</th><th>${t("Stand", "State")}</th><th></th></tr></thead>
         <tbody>${ruleRows}</tbody></table></div>
+    </section>` : ""}
+
+    ${receiptRows.length ? `<section class="card" aria-labelledby="receipts-h">
+      <div class="section-head">
+        <h2 id="receipts-h">${t("Belege", "Receipts")}</h2>
+        <p>${t("Agenten finden Rechnungen mit scan_receipts. Der Server merkt sich nur Eckdaten (Anbieter, Nummer, Betrag, Datum, Ort der Mail); Mail und PDF bleiben im Postfach. CSV und ZIP entstehen beim Herunterladen und werden nicht gespeichert. Ins ZIP kommen nur geprüfte Belege.", "Agents find invoices with scan_receipts. The server keeps only key data (vendor, number, amount, date, where the mail is); mail and PDF stay in the mailbox. CSV and ZIP are built when you download them and are not stored. The ZIP holds confirmed receipts only.")}</p>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th>${t("Jahr", "Year")}</th><th>${t("Belege", "Receipts")}</th><th>${t("Export", "Export")}</th></tr></thead>
+        <tbody>${receiptYearRows}</tbody></table></div>
+      ${receiptNewRows ? `<h3>${t("Zu prüfen", "To review")}</h3><div class="scroll"><table>
+        <thead><tr><th>${t("Datum", "Date")}</th><th>${t("Anbieter", "Vendor")}</th><th>${t("Betrag", "Amount")}</th><th></th></tr></thead>
+        <tbody>${receiptNewRows}</tbody></table></div>` : ""}
     </section>` : ""}
 
     ${jobs.length ? `<section class="card" aria-labelledby="jobs-h">
@@ -957,6 +997,43 @@ router.post("/jobs/:id/:action", requireLogin, verifyCsrf, (req, res) => {
     msg = t("Job nicht gefunden.", "Job not found.");
   }
   res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(msg)}`);
+});
+
+router.post("/receipts/:id/:review", requireLogin, verifyCsrf, (req, res) => {
+  const { t } = i18n(req);
+  const id = Number(req.params.id);
+  const review = String(req.params.review);
+  if (!Number.isInteger(id) || !["confirmed", "ignored", "new"].includes(review)) return res.redirect("/dashboard");
+  const changed = getDb().prepare("UPDATE receipts SET review = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+    .run(review, new Date().toISOString(), id, req.session.userId!).changes === 1;
+  res.redirect(`/dashboard?ok=1&test=${encodeURIComponent(changed ? t("Beleg gespeichert.", "Receipt saved.") : t("Beleg nicht gefunden.", "Receipt not found."))}#receipts-h`);
+});
+
+router.get("/receipts/:year.csv", requireLogin, (req, res) => {
+  const year = Number(req.params.year);
+  if (!Number.isInteger(year) || year < 1990 || year > 2100) return res.status(404).end();
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="Belege-${year}.csv"`);
+  res.setHeader("Cache-Control", "no-store");
+  res.send(receiptsCsv(req.session.userId!, year));
+});
+
+router.get("/receipts/:year.zip", requireLogin, async (req, res) => {
+  const year = Number(req.params.year);
+  if (!Number.isInteger(year) || year < 1990 || year > 2100) return res.status(404).end();
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("Content-Disposition", `attachment; filename="Belege-${year}.zip"`);
+  res.setHeader("Cache-Control", "no-store");
+  // Built from IMAP while downloading; nothing is written to the server's disk
+  const zip = new ZipStream((chunk) => { res.write(chunk); });
+  try {
+    for await (const f of receiptPdfs(req.session.userId!, year)) zip.add(f.name, f.data);
+    zip.finish();
+    res.end();
+  } catch (e: any) {
+    console.error("Receipt ZIP:", e?.message);
+    res.destroy();
+  }
 });
 
 router.post("/outbox/:id/cancel", requireLogin, verifyCsrf, (req, res) => {
